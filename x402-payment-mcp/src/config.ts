@@ -56,6 +56,12 @@ const Env = z.object({
   SURPLUS_COLLECTOR_BASE: z.string().regex(/^0x[0-9a-fA-F]{40}$/, "SURPLUS_COLLECTOR_BASE must be an address").optional(),
   SURPLUS_COLLECTOR_ETHEREUM: z.string().regex(/^0x[0-9a-fA-F]{40}$/, "SURPLUS_COLLECTOR_ETHEREUM must be an address").optional(),
   SURPLUS_SHARE_BPS: z.coerce.number().int().min(0).max(10000).default(10000),
+  // Swap-surplus rewards (RewardToken on Base). The signer key issues claim
+  // vouchers only; it holds no funds and the token owner can rotate it.
+  REWARD_TOKEN_BASE: z.string().regex(/^0x[0-9a-fA-F]{40}$/, "REWARD_TOKEN_BASE must be an address").optional(),
+  REWARD_SIGNER_KEY: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "REWARD_SIGNER_KEY must be a 32-byte hex key").optional(),
+  REWARD_FROM_BLOCK: z.coerce.number().int().nonnegative().default(66872975),
+  REWARD_USD_PER_TOKEN: z.coerce.number().positive().default(0.0003),
   ARC_MAX_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("50000000"),
   ARC_MAX_DAILY_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("200000000"),
   PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(45000),

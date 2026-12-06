@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ManagedSwapService } from "./managed-swaps.js";
 import { Swaps } from "./swaps.js";
 import type { UniswapSwaps } from "./uniswap-swaps.js";
+import type { Rewards } from "./rewards.js";
 import { swapInput } from "./swap-plan.js";
 import { publicWalletError } from "./wallet-errors.js";
 import type { SmartWalletService } from "./smart-wallet.js";
@@ -23,7 +24,7 @@ import { nameRegisterInput, nameRenewInput, type NameRegistration } from "./name
 import type { Usage } from "./usage.js";
 
 // Optional wallet capabilities, each registered only when configured.
-export type McpExtensions={uniswap?:UniswapSwaps;signatures?:SignatureService;dapps?:DappService;routes?:EnsoRoutes;catalog?:EnsoCatalog;portfolio?:Portfolio;names?:Names;nfts?:Nfts;nameRegistration?:NameRegistration;history?:WalletHistory;usage?:Pick<Usage,"record">;clientId?:string};
+export type McpExtensions={uniswap?:UniswapSwaps;rewards?:Rewards;signatures?:SignatureService;dapps?:DappService;routes?:EnsoRoutes;catalog?:EnsoCatalog;portfolio?:Portfolio;names?:Names;nfts?:Nfts;nameRegistration?:NameRegistration;history?:WalletHistory;usage?:Pick<Usage,"record">;clientId?:string};
 
 const text=(value:unknown)=>({content:[{type:"text" as const,text:JSON.stringify(value,null,2)}],structuredContent:value as Record<string,unknown>});
 const failure=(tool:string,error:unknown)=>{console.error(JSON.stringify({level:"error",event:"mcp_tool_failed",tool,message:error instanceof Error?error.message:String(error)}));return{isError:true,content:[{type:"text" as const,text:error instanceof Error?error.message:String(error)}]};};
@@ -137,6 +138,10 @@ export function createUserMcp(userId:string,payments:PaymentService,link:LinkSer
       const swapDesk=new Swaps(swaps,extensions.uniswap,transactions);
       server.registerTool("swap_preview",{title:"Preview a token swap",description:"Preferred way to swap: exact-input token_in into token_out on Ethereum/Base. The Uniswap Trading API is asked first (provider uniswap): Universal Router route across Uniswap v2/v3/v4 pools, returned as a transaction preview with the exact ERC-20 approvals (token to Permit2, Permit2 to the router for this input only) in the same batch, expected/minimum output, price impact and simulation. When route.surplus is set, the swap output passes through the wallet's SurplusCollector in the same transaction: this account receives at most expected_output, the wallet keeps route.surplus.share_bps of anything above it as its fee, and the batch reverts below minimum_output. After two failed Uniswap attempts, or without Uniswap configured, Coinbase CDP's swap API is used (provider cdp; it charges a 0.15% fee and an ERC-20 input needs a separate Permit2 approval; uniswap_unavailable gives the reason). Amounts are atomic-unit strings; native ETH uses 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE. Default slippage 100 bps (1%), maximum 500 bps. Never signs.",inputSchema:swapInput,annotations:{readOnlyHint:true,openWorldHint:true}},async input=>{try{return text(await swapDesk.preview(userId,input));}catch(e){return failure("swap_preview",publicWalletError(e));}});
       server.registerTool("swap_execute",{title:"Execute a confirmed swap",description:"After chat confirmation, execute a swap_preview once by operation_id, whichever provider built it. Uniswap: sends exactly the previewed calls after resimulating them (gas from the smart account; minimum output kept fixed). CDP: checks a fresh quote against the approved input/minimum output, signs bounded Permit2 and submits a UserOperation. Never lowers the minimum output. Use transaction_status after submitted/unknown; never retry automatically.",inputSchema:z.strictObject({operation_id:z.string().uuid(),purpose:z.string().min(3).max(500)}),annotations:{destructiveHint:true}},async({operation_id,purpose})=>{try{return text(await swapDesk.execute(userId,operation_id,purpose));}catch(e){return failure("swap_execute",publicWalletError(e));}});
+      if(extensions.rewards){const rewards=extensions.rewards;
+        server.registerTool("rewards_status",{title:"Swap surplus rewards",description:"Swap rewards (ALSR on Base): when a Uniswap swap fills above its quote, the surplus the wallet keeps is returned to this account as ALSR at a fixed rate (1000 ALSR = $0.30 of surplus). Shows surplus earned, ALSR earned/claimed/claimable/balance and how much is still needed for a 1000-ALSR inference pack. ALSR is an ordinary transferable token; inference services may accept it as x402 payment.",inputSchema:z.object({}),annotations:{readOnlyHint:true}},async()=>{try{return text(await rewards.status(userId));}catch(e){return failure("rewards_status",e);}});
+        server.registerTool("rewards_claim_preview",{title:"Preview claiming swap rewards",description:"Preview minting all claimable ALSR to this account (RewardToken.claim with a voucher signed by the wallet service). Returns a transaction preview: show it, then after confirmation call transaction_execute once with its operation_id. Gas is paid in ETH from the smart account.",inputSchema:z.object({}),annotations:{readOnlyHint:true}},async()=>{try{return text(await rewards.claimPreview(userId));}catch(e){return failure("rewards_claim_preview",e);}});
+      }
     }
 
   }
