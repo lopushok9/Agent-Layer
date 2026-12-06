@@ -47,6 +47,15 @@ const Env = z.object({
   WALLETCONNECT_PROJECT_ID: z.string().regex(/^[0-9a-f]{32}$/, "WALLETCONNECT_PROJECT_ID must be a Reown project ID").optional(),
   // Optional Enso API key (developers.enso.build) for route_preview.
   ENSO_API_KEY: z.string().min(1).optional(),
+  // Optional Uniswap Trading API key (Uniswap developer dashboard). Set: swap_preview
+  // routes through Uniswap first and falls back to CDP after two failed attempts.
+  UNISWAP_API_KEY: z.string().min(1).optional(),
+  // Optional SurplusCollector deployments (contracts/src/SurplusCollector.sol).
+  // Set for a network: Uniswap swaps there pay out at most the quoted output and
+  // SURPLUS_SHARE_BPS of anything above it goes to the collector's treasury.
+  SURPLUS_COLLECTOR_BASE: z.string().regex(/^0x[0-9a-fA-F]{40}$/, "SURPLUS_COLLECTOR_BASE must be an address").optional(),
+  SURPLUS_COLLECTOR_ETHEREUM: z.string().regex(/^0x[0-9a-fA-F]{40}$/, "SURPLUS_COLLECTOR_ETHEREUM must be an address").optional(),
+  SURPLUS_SHARE_BPS: z.coerce.number().int().min(0).max(10000).default(10000),
   ARC_MAX_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("50000000"),
   ARC_MAX_DAILY_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("200000000"),
   PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(45000),

@@ -368,17 +368,56 @@ With the same `wallet:transact` scope, use `swap_preview` -> `swap_execute` ->
 `transaction_status` instead of constructing router ABI/calldata. Supported networks
 are Ethereum and Base mainnet.
 
-`swap_preview` asks Enso first (`provider: "enso"`): the same verified
-`EnsoRouter.safeRouteSingle` route as `route_preview`, returned as a normal
-transaction preview with any exact ERC-20 approval in the same batch and the
-minimum output enforced on-chain. Enso aggregates DEXs and other aggregators
-and charges no protocol fee; on Base ETH->USDC it returned 0.03-0.07% more than
-the best single Uniswap v3 pool and 0.15-0.31% more than CDP, whose swap API
-takes 0.15%. `swap_execute` sends such a preview as its prepared calls.
+`swap_preview` asks the Uniswap Trading API first (`provider: "uniswap"`,
+needs `UNISWAP_API_KEY`). The quote is requested for classic routing over
+Uniswap v2/v3/v4 pools with `generatePermitAsTransaction`, so no off-chain
+Permit2 signature is involved. The server treats the API's answer as untrusted:
+it checks the quoted tokens, input amount, swapper, output recipient and that
+the minimum honours the requested slippage, accepts only `execute()` on the
+pinned Universal Router 2.0 with plain swap commands (v2/v3/v4 exact-input
+swaps, wrap/unwrap ETH, sweep, balance check; Permit2 permits or transfers,
+`PAY_PORTION`, `TRANSFER` and the allow-revert flag are refused), and builds
+the approvals itself: the token to Permit2 for exactly this input, and Permit2
+to the router for exactly this input with a two-hour expiry. The batch is
+returned as a normal transaction preview, simulated as a whole, and
+`swap_execute` sends exactly those calls after resimulating them.
 
-CDP's managed swap below (`provider: "cdp"`) is the fallback when `ENSO_API_KEY`
-is not set, Enso cannot route the pair (the reason is in `enso_unavailable`), or
-the slippage is 0 bps, which Enso does not accept.
+Two failed Uniswap attempts in a row (or no `UNISWAP_API_KEY`) fall back to
+CDP's managed swap below (`provider: "cdp"`); `uniswap_unavailable` carries the
+reason. Enso remains available through `route_preview`.
+
+### Surplus retention (SurplusCollector)
+
+With `SURPLUS_COLLECTOR_BASE` / `SURPLUS_COLLECTOR_ETHEREUM` set, Uniswap swaps
+on that network ask the API for output to the collector
+(`contracts/src/SurplusCollector.sol`) and end the batch with
+`settle(tokenOut, expected, minimum, SURPLUS_SHARE_BPS)` in the same
+UserOperation:
+
+- the account receives `min(received, expected)`, where `expected` is the
+  output shown in the preview, plus whatever share of the surplus the treasury
+  does not take;
+- the collector's immutable `treasury` receives `SURPLUS_SHARE_BPS` (default
+  10000 = all) of anything above `expected`;
+- the whole batch reverts if less than `minimum` arrived, an on-chain floor
+  independent of the router calldata.
+
+The preview discloses this in `route.surplus.rule`; the MCP instructions tell
+the agent to show it. Without a collector the output goes straight to the
+account and there is no surplus fee.
+
+Deploy one collector per network (the treasury cannot be changed later):
+
+```bash
+cd contracts && forge test
+forge create src/SurplusCollector.sol:SurplusCollector --rpc-url $BASE_RPC_URL \
+  --account <deployer> --broadcast --verify --constructor-args <treasury>
+```
+
+Verified on a Base mainnet fork with live Trading API quotes: 0.01 ETH -> USDC
+paid the account exactly the quoted 14.286560 USDC and 0.001627 USDC to the
+treasury; 10 USDC -> ETH arrived slightly below the quote (above the minimum)
+and was paid to the account in full.
 
 ### CDP managed swap
 

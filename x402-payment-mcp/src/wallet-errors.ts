@@ -73,10 +73,19 @@ const publicMessages = new Set([
   "Enso route is not a single-token EnsoRouter route; nothing was prepared",
   "Enso route sends the output to another address; nothing was prepared",
   "Enso route minimum output is below the requested slippage; nothing was prepared",
+  "Uniswap Trading API is unavailable", "Uniswap found no route for these tokens and amount",
+  "Uniswap rate limit reached; try again in a few seconds", "Uniswap returned a malformed amount; nothing was prepared",
+  "Uniswap returned a quote that does not match the request; nothing was prepared",
+  "Uniswap quote minimum is below the requested slippage; nothing was prepared",
+  "Uniswap returned a swap transaction that does not match the quote; nothing was prepared",
+  "Uniswap swap does not call the Universal Router; nothing was prepared",
+  "the configured surplus collector is not a SurplusCollector deployment on this network",
+  "amount exceeds the Permit2 allowance range",
 ]);
 // Our own messages that quote request values (chain IDs, domains, viem's
 // typed-data validation). They never carry provider text, URLs or secrets.
 const publicPatterns = [
+  /^Uniswap swap uses an unexpected router command 0x[0-9a-f]{2}; nothing was prepared$/,
   /^simulated NFT changes differ from preview \(0x[0-9a-f]{40}( token \d{1,78}: previewed out \d{1,78}, now out \d{1,78}|: previewed in \d{1,78}, now in \d{1,78})\); prepare and confirm a new operation$/,
   /^simulated asset changes differ from preview \(0x[0-9a-f]{40}: previewed (none|-?\d{1,80}, minimum -?\d{1,80}), now -?\d{1,80}\); prepare and confirm a new operation$/,
   /^minimum_received for 0x[0-9a-fA-F]{40} must be a token this batch receives, at most its simulated amount$/,
