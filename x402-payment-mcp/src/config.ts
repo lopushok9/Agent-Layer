@@ -2,7 +2,13 @@ import { z } from "zod";
 
 const Env = z.object({
   PUBLIC_BASE_URL: z.string().url().transform((v) => v.replace(/\/$/, "")),
+  // Passkeys are bound to this domain. Defaults to the PUBLIC_BASE_URL host; a
+  // parent domain (agent-layer.tech for pay.agent-layer.tech) keeps them valid
+  // if the service moves to another subdomain.
+  PASSKEY_RP_ID: z.string().regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, "PASSKEY_RP_ID must be a lowercase domain").optional(),
   MCP_DANGEROUSLY_ALLOW_INSECURE_ISSUER_URL: z.enum(["true","1","false","0"]).default("false").transform(v=>v==="true"||v==="1"),
+  // Bearer token for GET /v1/stats (usage statistics). Unset: the endpoint is off.
+  STATS_TOKEN: z.string().min(32).optional(),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().min(1),
   OAUTH_SIGNING_PRIVATE_JWK: z.string().min(1),
@@ -26,11 +32,23 @@ const Env = z.object({
   MAX_DAILY_USDC_ATOMIC: z.string().regex(/^\d+$/).default("5000000"),
   // Deployment-owned secret. Do not fall back to a public RPC for a service
   // that signs and broadcasts mainnet USDC transfers.
-  ARC_RPC_URL: z.string().url(),
+  ARC_RPC_URL: z.string().url().optional(),
+  BASE_RPC_URL: z.string().url().optional(),
+  ETHEREUM_RPC_URL: z.string().url().optional(),
+  BASE_BUNDLER_URL: z.string().url().optional(),
+  ETHEREUM_BUNDLER_URL: z.string().url().optional(),
+  WALLET_OPERATION_ENCRYPTION_KEY: z.string().optional().refine(v => !v || Buffer.from(v, "base64").length === 32, "Wallet operation encryption key must be 32 bytes"),
+  // Optional Etherscan v2 key (one key covers Ethereum and Base). Sourcify needs
+  // none; without this key, contracts verified only on Etherscan stay unlabelled.
+  ETHERSCAN_API_KEY: z.string().min(1).optional(),
+  // Optional WalletConnect (Reown Cloud project ID). Pairing and session keys are
+  // stored in Postgres, encrypted with WALLET_OPERATION_ENCRYPTION_KEY. Run a
+  // single replica: one process owns the relay connection and its events.
+  WALLETCONNECT_PROJECT_ID: z.string().regex(/^[0-9a-f]{32}$/, "WALLETCONNECT_PROJECT_ID must be a Reown project ID").optional(),
+  // Optional Enso API key (developers.enso.build) for route_preview.
+  ENSO_API_KEY: z.string().min(1).optional(),
   ARC_MAX_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("50000000"),
   ARC_MAX_DAILY_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("200000000"),
-  BASE_MAX_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("50000000"),
-  BASE_MAX_DAILY_TRANSFER_USDC_ATOMIC: z.string().regex(/^\d+$/).default("200000000"),
   PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(45000),
   // Optional Link Agent Wallet. All four are set together or not at all; the
   // registered redirect URI is always ${PUBLIC_BASE_URL}/auth/link/callback.
@@ -47,6 +65,7 @@ const Env = z.object({
   if(!google&&!github)ctx.addIssue({code:"custom",message:"At least one OAuth provider must be configured"});
   const link=[value.LINK_CLIENT_ID,value.LINK_CLIENT_SECRET,value.STRIPE_PUBLISHABLE_KEY,value.LINK_TOKEN_ENCRYPTION_KEY].filter(Boolean).length;
   if(link!==0&&link!==4)ctx.addIssue({code:"custom",message:"Link requires LINK_CLIENT_ID, LINK_CLIENT_SECRET, STRIPE_PUBLISHABLE_KEY and LINK_TOKEN_ENCRYPTION_KEY together"});
+  if(value.WALLETCONNECT_PROJECT_ID&&!value.WALLET_OPERATION_ENCRYPTION_KEY)ctx.addIssue({code:"custom",message:"WalletConnect requires WALLET_OPERATION_ENCRYPTION_KEY to encrypt pairing and session keys"});
   if(value.LINK_TOKEN_ENCRYPTION_KEY&&Buffer.from(value.LINK_TOKEN_ENCRYPTION_KEY,"base64").length!==32)ctx.addIssue({code:"custom",message:"LINK_TOKEN_ENCRYPTION_KEY must be 32 random bytes encoded as base64"});
 });
 
@@ -62,8 +81,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if (privateJwk.kty !== "EC" || privateJwk.crv !== "P-256" || !privateJwk.d) {
     throw new Error("OAUTH_SIGNING_PRIVATE_JWK must be a private P-256 JWK");
   }
+  if(value.PASSKEY_RP_ID&&publicUrl.hostname!==value.PASSKEY_RP_ID&&!publicUrl.hostname.endsWith(`.${value.PASSKEY_RP_ID}`))throw new Error("PASSKEY_RP_ID must be the PUBLIC_BASE_URL host or a parent domain of it");
   const resource = `${value.PUBLIC_BASE_URL}/mcp`;
-  return { ...value, privateJwk, issuer: value.PUBLIC_BASE_URL, resource, link: linkConfig(value) };
+  return { ...value, privateJwk, issuer: value.PUBLIC_BASE_URL, resource, link: linkConfig(value), passkeyRpId: value.PASSKEY_RP_ID ?? publicUrl.hostname };
 }
 
 export type LinkConfig = { clientId: string; clientSecret: string; publishableKey: string; encryptionKey: Buffer };
