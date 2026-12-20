@@ -612,6 +612,18 @@ Create OAuth applications with these exact callbacks:
 
 Set `PUBLIC_BASE_URL=https://YOUR_DOMAIN`. For local HTTP only, set `MCP_DANGEROUSLY_ALLOW_INSECURE_ISSUER_URL=true`; never use that setting in production.
 
+## Production build
+
+Run `npm ci` and `npm run build` with Node 24. TypeScript emits the modules used
+by the migration script and esbuild bundles the server into `dist/src/server.js`.
+Docker and `npm start` use this entry point. The image retains production
+dependencies and the rest of `dist/`, including the optional dApp handlers.
+WalletConnect and Reown load only when WalletConnect is configured.
+
+For a local production smoke test, copy `assets/` and `migrations/` into `dist/`
+as in the Dockerfile and use an isolated database. To compare startup without
+bundling, run `node dist/src/index.js` with the same environment.
+
 ## Railway
 
 Create a new Railway service from this directory and add a PostgreSQL service. Configure every variable from `.env.example`; `DATABASE_URL` can use the Railway Postgres reference. Set `BASE_RPC_URL` and `ETHEREUM_RPC_URL` as service secrets to RPCs supporting eth_simulateV1. Contract reads and previews have no public-RPC fallback. The included Dockerfile builds on Node 24, and `railway.json` runs the migration before deployment.
