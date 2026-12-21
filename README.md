@@ -33,7 +33,7 @@ Restart your agents after installation.
 If you only need x402 payments on base, connect this remote MCP instead:
 
 ```text
-https://x402.agent-layer.tech/mcp
+https://wallet.agent-layer.tech/mcp
 ```
 
 This is just an MCP server. It gives access to x402 payments (search paid
@@ -42,7 +42,7 @@ on Arc — it is not the full AgentLayer wallet: no Solana, swaps, or DeFi. Add 
 connector in any MCP host that supports remote servers with OAuth (for
 example Claude) and sign in with Google or GitHub.
 
-**Meta Muse:** open https://x402.agent-layer.tech/muse, sign in, and create a
+**Meta Muse:** open https://wallet.agent-layer.tech/muse, sign in, and create a
 personal access token. The page gives you a ready prompt for Muse; enter the
 token only in Muse's secure credential prompt, not in the chat. See
 [Hosted x402 payment MCP](#hosted-x402-payment-mcp) for details.
@@ -139,7 +139,7 @@ After an install or update, restart the connected agent applications when
 
 ## Hosted x402 payment MCP
 
-Connect URL: `https://x402.agent-layer.tech/mcp`
+Connect URL: `https://wallet.agent-layer.tech/mcp`
 
 Cloud-agent and mobile-host users can be served by the separate
 [`x402-payment-mcp/`](x402-payment-mcp/README.md). It is remote MCP with
