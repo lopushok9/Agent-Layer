@@ -19,8 +19,7 @@ import { TokenService } from "./security.js";
 import { Store } from "./store.js";
 import { RegistryContractMetadata } from "./contract-metadata.js";
 import { SignatureService } from "./signatures.js";
-import { DappStore } from "./dapp-store.js";
-import { walletConnectClient } from "./walletconnect.js";
+import { startDapps } from "./walletconnect.js";
 import { EnsoRoutes } from "./enso-routes.js";
 import { EnsoCatalog } from "./enso-catalog.js";
 import { alchemyKey, Portfolio } from "./portfolio.js";
@@ -32,13 +31,7 @@ import { tokenManagerRouter } from "./token-manager.js";
 
 export async function createApp(config:Config){
   const store=new Store(config.DATABASE_URL);await store.migrate();await store.startOAuthCleanup();const tokens=await TokenService.create(config);const walletStore=new WalletStore(store.pool,config.WALLET_OPERATION_ENCRYPTION_KEY);const wallets=new SmartWalletService(config,walletStore);const names=config.ETHEREUM_RPC_URL?new Names(network=>wallets.rpc(network)):null;const contracts=new RegistryContractMetadata(network=>wallets.rpc(network),{...(config.ETHERSCAN_API_KEY?{etherscanApiKey:config.ETHERSCAN_API_KEY}:{})});const transactions=new TransactionService(wallets,walletStore,store,config.PREVIEW_TTL_SECONDS,contracts,names);const signatures=new SignatureService(wallets,walletStore,config.PREVIEW_TTL_SECONDS,contracts);
-  const walletKit = await walletConnectClient(config, store.pool);
-  let dapps: import("./dapps.js").DappService | undefined;
-  if (walletKit) {
-    // The dApp handlers also import WalletConnect utilities at module load.
-    const { DappService } = await import("./dapps.js");
-    dapps = new DappService(walletKit, new DappStore(store.pool), wallets, transactions, signatures);
-  }
+  const dapps = await startDapps(config, store.pool, { wallets, transactions, signatures });
   const routes=config.ENSO_API_KEY?new EnsoRoutes(wallets,transactions,config.ENSO_API_KEY):undefined;const catalog=routes?new EnsoCatalog(routes.api):undefined;const rpcUrl=(network:"base"|"ethereum")=>network==="base"?config.BASE_RPC_URL:config.ETHEREUM_RPC_URL;const hasAlchemy=Boolean(alchemyKey(config.BASE_RPC_URL)||alchemyKey(config.ETHEREUM_RPC_URL));const history=new WalletHistory(wallets,rpcUrl);const portfolio=routes?new Portfolio(routes.api,wallets,rpcUrl,fetch,Date.now,history):undefined;const nfts=hasAlchemy?new Nfts(wallets,rpcUrl):undefined;const nameRegistration=config.BASE_RPC_URL?new NameRegistration(wallets,(userId,input)=>transactions.prepare(userId,input)):undefined;const swaps=new ManagedSwapService(wallets,walletStore,store,config.PREVIEW_TTL_SECONDS);const payments=new PaymentService(config,store,tokens,wallets);const link=config.link?new LinkService(config.issuer,config.link,store):null;
   const hostname=new URL(config.PUBLIC_BASE_URL).hostname;
   // The outer app logs failed connector requests before any inner middleware

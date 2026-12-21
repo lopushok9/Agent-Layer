@@ -75,3 +75,23 @@ jobs:
             echo "Some tests were skipped" >&2
             exit 1
           fi
+
+      - name: Build and smoke-test the production image
+        working-directory: x402-payment-mcp
+        shell: bash
+        run: |
+          docker build -t x402-payment-mcp:ci .
+          export DATABASE_URL="$TEST_DATABASE_URL"
+          export OAUTH_SIGNING_PRIVATE_JWK
+          OAUTH_SIGNING_PRIVATE_JWK=$(docker run --rm x402-payment-mcp:ci node dist/scripts/generate-signing-key.js)
+          docker run -d --name x402-smoke --network host \
+            -e DATABASE_URL -e OAUTH_SIGNING_PRIVATE_JWK \
+            -e PUBLIC_BASE_URL=https://pay.example.com -e PORT=31842 \
+            -e GITHUB_CLIENT_ID=test -e GITHUB_CLIENT_SECRET=test \
+            -e CDP_API_KEY_ID=test -e CDP_API_KEY_SECRET=test -e CDP_WALLET_SECRET=test \
+            x402-payment-mcp:ci
+          trap 'docker logs x402-smoke; docker rm -f x402-smoke' EXIT
+          base=http://127.0.0.1:31842
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused "$base/healthz" | jq -e '.ok == true'
+          curl -fsS "$base/assets/geist.woff2" -o /dev/null
+          curl -fsS "$base/.well-known/oauth-authorization-server" | jq -e '.issuer == "https://pay.example.com"'

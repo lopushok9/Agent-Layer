@@ -33,6 +33,8 @@ type Backend = Pick<SmartWalletService, "account" | "rpc">;
 type Transactions = Pick<TransactionService, "prepare" | "execute" | "status">;
 type Signatures = Pick<SignatureService, "prepare" | "execute">;
 
+export type DappServices = { wallets: Backend; transactions: Transactions; signatures: Signatures };
+
 // A hosted wallet joining dApps over WalletConnect, modelled on Fireblocks'
 // Web3 Connections API: the user hands over a wc: URI, sees the dApp's metadata
 // and WalletConnect Verify result, and accepts the connection explicitly.

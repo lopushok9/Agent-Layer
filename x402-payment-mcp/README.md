@@ -618,7 +618,10 @@ Run `npm ci` and `npm run build` with Node 24. TypeScript emits the modules used
 by the migration script and esbuild bundles the server into `dist/src/server.js`.
 Docker and `npm start` use this entry point. The image retains production
 dependencies and the rest of `dist/`, including the optional dApp handlers.
-WalletConnect and Reown load only when WalletConnect is configured.
+WalletConnect and Reown load only when WalletConnect is configured. The dApp
+handlers load before the relay starts. If loading fails, the server logs
+`walletconnect_start_failed` and continues without dApp tools.
+CI builds the Docker image and checks database health, an asset and OAuth discovery.
 
 For a local production smoke test, copy `assets/` and `migrations/` into `dist/`
 as in the Dockerfile and use an isolated database. To compare startup without
