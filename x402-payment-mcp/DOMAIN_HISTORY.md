@@ -30,3 +30,15 @@ All times are UTC. Entries distinguish DNS changes from application releases.
 
 Record the application cutover and any retirement of the old hostname as
 separate dated entries, including the deployed revision and verification results.
+
+## 2026-12-22 — TLS recovery and OAuth checks
+
+- 13:34 UTC — Railway reported an internal certificate issuance failure.
+  Retried issuance after confirming the CNAME and domain ownership.
+- 13:35 UTC — Verified HTTPS for `wallet.agent-layer.tech`. The app on
+  revision `86b68a5` returned HTTP 403 (Invalid Host) for the new host
+  and HTTP 200 on the existing host at `/healthz`.
+- Google returned `redirect_uri_mismatch` and live Stripe Link returned
+  `invalid_redirect_uri` for the new callbacks. The same authorization
+  requests using the old host reached sign-in. GitHub required login
+  before its callback could be verified. No PUBLIC_BASE_URL change.
