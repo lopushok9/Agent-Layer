@@ -16,4 +16,4 @@ COPY --from=build /app/dist ./dist
 COPY migrations ./dist/migrations
 COPY assets ./dist/assets
 USER node
-CMD ["node", "dist/src/index.js"]
+CMD ["node", "dist/src/server.js"]
