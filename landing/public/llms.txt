@@ -7,7 +7,7 @@ Use the local wallet when the user wants their own agent to inspect a portfolio,
 ## When to use AgentLayer
 
 - [Agent Wallet](https://www.agent-layer.tech/wallet): Use for a user's local wallet on Solana, Base, or Ethereum, including balances, transfers, swaps, and DeFi. Install with `npx --yes @agentlayer.tech/wallet@latest install`; then use the wallet tools exposed in the connected agent host.
-- [Hosted x402 MCP](https://x402.agent-layer.tech/mcp): Use for a cloud agent that needs to discover and pay for x402 services through a remote MCP connection. Connect this URL in an MCP host that supports remote servers and OAuth.
+- [Hosted x402 MCP](https://wallet.agent-layer.tech/mcp): Use for a cloud agent that needs to discover and pay for x402 services through a remote MCP connection. Connect this URL in an MCP host that supports remote servers and OAuth.
 - [Onboarding](https://www.agent-layer.tech/onboard): Use when a user wants to connect GitHub or X and claim a welcome invite for the local wallet.
 
 ## CLI and integration

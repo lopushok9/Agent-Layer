@@ -501,7 +501,7 @@ Sign-in events: `google`, `github`, `passkey`, `passkey_register`,
 Set `STATS_TOKEN` (32+ characters) to enable the aggregated report:
 
 ```bash
-curl -H "Authorization: Bearer $STATS_TOKEN" "https://x402.agent-layer.tech/v1/stats?days=30"
+curl -H "Authorization: Bearer $STATS_TOKEN" "https://wallet.agent-layer.tech/v1/stats?days=30"
 ```
 
 It returns users (total, new per day, by sign-in method), smart wallets,

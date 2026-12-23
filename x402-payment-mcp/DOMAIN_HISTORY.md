@@ -30,3 +30,32 @@ All times are UTC. Entries distinguish DNS changes from application releases.
 
 Record the application cutover and any retirement of the old hostname as
 separate dated entries, including the deployed revision and verification results.
+
+## 2026-12-22 — TLS recovery and OAuth checks
+
+- 13:34 UTC — Railway reported an internal certificate issuance failure.
+  Retried issuance after confirming the CNAME and domain ownership.
+- 13:35 UTC — Verified HTTPS for `wallet.agent-layer.tech`. The app on
+  revision `86b68a5` returned HTTP 403 (Invalid Host) for the new host
+  and HTTP 200 on the existing host at `/healthz`.
+- Google returned `redirect_uri_mismatch` and live Stripe Link returned
+  `invalid_redirect_uri` for the new callbacks. The same authorization
+  requests using the old host reached sign-in. GitHub required login
+  before its callback could be verified. No PUBLIC_BASE_URL change.
+
+## 2026-12-23 — Production switched to wallet.agent-layer.tech
+
+- 10:38 UTC — Set `PUBLIC_BASE_URL=https://wallet.agent-layer.tech` on
+  Railway production, revision `b82e5bfe`, deployment
+  `422537ae-17dd-4f0b-b9d9-f4cf21ca510d`. The old domain remains attached
+  for rollback. It returned 403 (Invalid Host) and does not redirect MCP.
+- Verified HTTP 200 on the home page, health, Muse and OAuth discovery.
+  The issuer is the new origin. The MCP resource and client URL are
+  `https://wallet.agent-layer.tech/mcp`. An unauthenticated POST returned
+  401 with the new metadata URL. Reconnect existing OAuth clients.
+- Google accepted the new callback. GitHub reached sign-in. Neither login
+  was completed in this check. Live Stripe Link rejected the new callback
+  with `invalid_redirect_uri`. Check the registered URI before connecting Link.
+- To roll back, confirm the old callbacks are still registered, restore
+  `PUBLIC_BASE_URL=https://x402.agent-layer.tech`, redeploy and recheck OAuth
+  discovery. Database and wallet keys were unchanged.
