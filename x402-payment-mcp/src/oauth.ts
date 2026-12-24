@@ -1,3 +1,4 @@
+import { allowed } from "./access.js";
 import { readFile } from "node:fs/promises";
 import express, { type Request, type Response } from "express";
 import type { Config } from "./config.js";
@@ -14,6 +15,10 @@ const BRAND_LOGO_URL = "https://www.agent-layer.tech/android-chrome-512x512.png"
 
 export function oauthRouter(config: Config, store: Store, tokens: TokenService, link: LinkService | null = null) {
   const router = express.Router();
+  async function linkIdentity(user: string) {
+    if (!await allowed(config,store,user)) throw Error("Wallet access required");
+    return user;
+  }
 
   router.get("/.well-known/oauth-authorization-server", (_req, res) => res.set("Access-Control-Allow-Origin","*").json({
     issuer: config.issuer,
@@ -68,6 +73,7 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
     if(!grant)return oauthJsonError(res,400,"invalid_request","authorization request is invalid or expired");
     store.usage?.record({kind:"auth",name:`consent_${decision}`,userId:grant.userId,clientId:grant.clientId,ok:true});
     if(decision==="deny")return redirectOAuthError(res,grant,"access_denied","The user denied the authorization request");
+    if (!await allowed(config,store,grant.userId)) return redirectOAuthError(res,grant,"access_denied","Wallet access required");
     finishLogin(res,grant,consentToken);
   }));
 
@@ -87,7 +93,7 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
     };
     router.get("/auth/google/callback", asyncRoute(async (req, res) => {
       if(isTokenManagerState(String(req.query.state??"")))return tokenManagerCallback(req,res,store,tokens,config,"google",()=>identity(req));
-      if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"google",()=>identity(req));
+      if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"google",()=>identity(req).then(linkIdentity));
       const state = await consumeCallbackState(req, store,tokens,"google");
       if(typeof req.query.error==="string")return redirectOAuthError(res,state,providerError(req.query.error),"Google sign-in was not completed");
       await showConsent(res, store, config, state, await identity(req));
@@ -104,7 +110,7 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
     };
     router.get("/auth/github/callback", asyncRoute(async (req, res) => {
       if(isTokenManagerState(String(req.query.state??"")))return tokenManagerCallback(req,res,store,tokens,config,"github",()=>identity(req));
-      if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"github",()=>identity(req));
+      if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"github",()=>identity(req).then(linkIdentity));
       const state = await consumeCallbackState(req, store,tokens,"github");
       if(typeof req.query.error==="string")return redirectOAuthError(res,state,providerError(req.query.error),"GitHub sign-in was not completed");
       await showConsent(res, store, config, state, await identity(req));
@@ -120,6 +126,7 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
       if(!body.code||!body.redirect_uri||!body.code_verifier) return oauthJsonError(res,400,"invalid_request","code, redirect_uri and code_verifier are required");
       const grant=await store.consumeAuthorizationCode(body.code);
       if(!grant||grant.clientId!==client.clientId||grant.redirectUri!==body.redirect_uri||!safeEqual(pkceChallenge(body.code_verifier),grant.codeChallenge)) return oauthJsonError(res,400,"invalid_grant","invalid or expired authorization code");
+      if (!await allowed(config,store,grant.userId)) return oauthJsonError(res,400,"invalid_grant","Wallet access required");
       const scopes=grant.scope.split(" "); const access=await tokens.accessToken(grant.userId,client.clientId,scopes); const refresh=await store.createRefreshToken(grant.userId,client.clientId,grant.scope,config.REFRESH_TOKEN_TTL_SECONDS);
       return res.json({access_token:access,token_type:"Bearer",expires_in:config.ACCESS_TOKEN_TTL_SECONDS,refresh_token:refresh,scope:grant.scope});
     }
@@ -127,6 +134,7 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
       if(!body.refresh_token)return oauthJsonError(res,400,"invalid_request","refresh_token is required");
       const grant=await store.rotateRefreshToken(body.refresh_token,client.clientId,config.REFRESH_TOKEN_TTL_SECONDS);
       if(!grant)return oauthJsonError(res,400,"invalid_grant","invalid or expired refresh token");
+      if (!await allowed(config,store,grant.userId)) return oauthJsonError(res,400,"invalid_grant","Wallet access required");
       const access=await tokens.accessToken(grant.userId,client.clientId,grant.scope.split(" "));
       return res.json({access_token:access,token_type:"Bearer",expires_in:config.ACCESS_TOKEN_TTL_SECONDS,refresh_token:grant.token,scope:grant.scope});
     }
@@ -153,6 +161,7 @@ async function consumeCallbackState(req:Request,store:Store,tokens:TokenService,
   const providerState=requiredQuery(req,"state");const stateId=await tokens.verifyProviderState(providerState,provider);const row=await store.consumeLoginState(stateId);if(!row)throw new Error("invalid or expired login state");return row;
 }
 async function showConsent(res:Response,store:Store,config:Config,state:Awaited<ReturnType<typeof consumeCallbackState>>,userId:string,offerPasskey=true){
+  if (!await allowed(config,store,userId)) return redirectOAuthError(res,state,"access_denied","Wallet access required");
   const client=await store.getClient(state.clientId);if(!client)throw new Error("OAuth client no longer exists");
   const consentToken=await store.createPendingConsent(state,userId,config.AUTH_CODE_TTL_SECONDS);
   const redirectOrigin=new URL(state.redirectUri).origin;const nonce=randomToken(16);secureHtml(res,nonce,`'self' ${redirectOrigin}`).send(consentPage({consentToken,clientName:client.clientName,redirectOrigin,nonce,scope:state.scope,offerPasskey}));

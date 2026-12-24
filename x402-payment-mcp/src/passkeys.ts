@@ -1,3 +1,4 @@
+import { restricted } from "./access.js";
 import express, { type Request, type Response, type Router } from "express";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import type { Config } from "./config.js";
@@ -23,6 +24,7 @@ export function passkeyRoutes(router: Router, config: Config, store: Store, show
     res.set("Cache-Control", "no-store");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const mode = body.mode;
+    if (mode === "register" && restricted(config)) return h.jsonError(res,403,"access_denied","Registration is restricted");
     if (mode === "login" || mode === "register") {
       if (!await h.limits(req, store, `passkey_${mode}`, mode === "register" ? 10 : 60, 3600, mode === "register" ? 500 : 5000)) return h.jsonError(res, 429, "temporarily_unavailable", "too many passkey requests");
       const loginState = typeof body.login_state === "string" ? body.login_state : "";
@@ -51,6 +53,7 @@ export function passkeyRoutes(router: Router, config: Config, store: Store, show
   // Sign-in and sign-up finish as a form post, so the response is the consent
   // page itself, as after a Google or GitHub callback.
   router.post("/auth/passkey/finish", express.urlencoded({ extended: false, limit: "16kb" }), h.asyncRoute(async (req, res) => {
+    if (req.body?.purpose === "register" && restricted(config)) return h.errorPage(res,"Registration is restricted");
     const purpose = req.body?.purpose === "register" ? "register" : "login";
     const challenge = await store.consumePasskeyChallenge(String(req.body?.challenge_id ?? ""), purpose);
     if (!challenge?.loginState) return h.errorPage(res, "This passkey request expired. Go back and try again.");

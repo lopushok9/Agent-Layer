@@ -25,7 +25,7 @@ export class Store {
   // concurrent payments take every connection and then wait on each other forever.
   readonly lockPool: Pool;
   private oauthCleanupTimer?:ReturnType<typeof setInterval>;
-  constructor(databaseUrl: string) { const options={ connectionString: databaseUrl, ssl: databaseTls(databaseUrl), connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS }; this.pool = new Pool(options); this.lockPool = new Pool(options); this.usage = new Usage(this.pool); }
+  constructor(databaseUrl: string, private readonly publicEnrollment = false) { const options={ connectionString: databaseUrl, ssl: databaseTls(databaseUrl), connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS }; this.pool = new Pool(options); this.lockPool = new Pool(options); this.usage = new Usage(this.pool); }
   async close() { if(this.oauthCleanupTimer)clearInterval(this.oauthCleanupTimer);await Promise.all([this.pool.end(),this.lockPool.end()]); }
   async migrate() { const c = await this.pool.connect(); try { await runMigrations(c); } finally { c.release(); } }
 
@@ -70,6 +70,7 @@ export class Store {
       const created = !r.rowCount;
       if (r.rowCount) userId = r.rows[0].user_id;
       else { userId=randomUUID(); await c.query(`INSERT INTO users(id,display_name,email) VALUES ($1,$2,$3)`,[userId,displayName,email]); await c.query(`INSERT INTO oauth_identities(provider,provider_subject,user_id) VALUES ($1,$2,$3)`,[provider,providerSubject,userId]); }
+      if (this.publicEnrollment) await c.query("INSERT INTO user_access(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [userId]);
       await c.query("COMMIT");
       this.usage.record({ kind: "auth", name: provider, userId, ok: true, detail: created ? "new_user" : null });
       return userId;
@@ -101,7 +102,10 @@ export class Store {
     const c = await this.pool.connect();
     try { await c.query("BEGIN");
       const owner = userId ?? randomUUID();
-      if (!userId) await c.query(`INSERT INTO users(id,display_name,email) VALUES ($1,NULL,NULL)`, [owner]);
+      if (!userId) {
+        await c.query(`INSERT INTO users(id,display_name,email) VALUES ($1,NULL,NULL)`, [owner]);
+        if (this.publicEnrollment) await c.query("INSERT INTO user_access(user_id) VALUES ($1)", [owner]);
+      }
       await c.query(`INSERT INTO oauth_identities(provider,provider_subject,user_id) VALUES ('passkey',$1,$2)`, [p.id, owner]);
       await c.query(`INSERT INTO passkey_credentials(credential_id,user_id,public_key,counter,transports,device_type,backed_up) VALUES($1,$2,$3,$4,$5,$6,$7)`, [p.id, owner, Buffer.from(p.publicKey), p.counter, p.transports, p.deviceType, p.backedUp]);
       await c.query("COMMIT");

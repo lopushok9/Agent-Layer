@@ -1,3 +1,4 @@
+import { allowed } from "./access.js";
 import express, { type Request, type Response } from "express";
 import type { Config } from "./config.js";
 import { asyncRoute, brand, html, oauthJsonError, pageStyles, providerAuthorizationUrl, requiredBody, requiredQuery, secureHtml, withinOAuthLimits } from "./oauth.js";
@@ -38,7 +39,7 @@ export function tokenManagerRouter(config: Config, store: Store, tokens: TokenSe
     if (!await withinOAuthLimits(req, store, "tokens_write", 30, 600, 2000)) return rateLimited(res);
     const session = requiredBody(req, "manage_token");
     const userId = await store.getTokenManagerSession(session);
-    if (!userId) return sessionExpired(res);
+    if (!userId || !await allowed(config,store,userId)) return sessionExpired(res);
     const label = normalizeLabel(req.body?.label);
     const token = newPersonalToken();
     const created = await store.createPersonalToken(userId, token, label, TOKEN_SCOPE, config.PERSONAL_TOKEN_TTL_DAYS, config.PERSONAL_TOKEN_MAX_ACTIVE);
@@ -50,7 +51,7 @@ export function tokenManagerRouter(config: Config, store: Store, tokens: TokenSe
     if (!await withinOAuthLimits(req, store, "tokens_write", 30, 600, 2000)) return rateLimited(res);
     const session = requiredBody(req, "manage_token");
     const userId = await store.getTokenManagerSession(session);
-    if (!userId) return sessionExpired(res);
+    if (!userId || !await allowed(config,store,userId)) return sessionExpired(res);
     const revoked = await store.revokePersonalToken(userId, requiredBody(req, "token_id"));
     await renderManager(res, store, config, userId, session, revoked ? { notice: "Token revoked. Connectors using it stop working immediately." } : { error: "That token was not found or is already revoked." });
   }));
@@ -65,6 +66,7 @@ export async function tokenManagerCallback(req: Request, res: Response, store: S
   if (!await store.consumeTokenLoginState(stateId)) return sendPage(res, messagePage("This sign-in link has expired.", "Start again to manage your tokens."), 400);
   if (typeof req.query.error === "string") return sendPage(res, messagePage("Sign-in was not completed.", "No token was created."), 400);
   const userId = await identity();
+  if (!await allowed(config,store,userId)) return sendPage(res,messagePage("Access required","Sign in at the wallet homepage first."),403);
   const session = await store.createTokenManagerSession(userId, MANAGER_SESSION_SECONDS);
   await renderManager(res, store, config, userId, session, {});
 }
