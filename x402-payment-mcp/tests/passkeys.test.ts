@@ -227,3 +227,87 @@ test("the page assets are served from this origin with their types, and nothing 
     for (const path of ["GEIST-LICENSE.txt", "..%2Fpackage.json", "%2E%2E%2Fsrc%2Foauth.ts"]) assert.equal((await fetch(`${h.base}/assets/${path}`)).status, 404, path);
   } finally { await h.close(); }
 });
+
+test("Postgres: invited passkey, optional second key and confirmed provider linking", {skip:!process.env.TEST_DATABASE_URL}, async t=>{
+  const { Store: Database }=await import("../src/store.js");
+  const db=new Database(process.env.TEST_DATABASE_URL!);
+  t.after(()=>db.close());
+  await db.migrate();
+  const cfg={issuer:ISSUER,passkeyRpId:RP_ID,resource:ISSUER+"/mcp",ACCESS_MODE:"invite_only",
+    GOOGLE_CLIENT_ID:"id",GOOGLE_CLIENT_SECRET:"secret",AUTH_CODE_TTL_SECONDS:300} as Config;
+  const server=express().use(express.urlencoded({extended:false}),oauthRouter(cfg,db,{} as TokenService)).listen(0,"127.0.0.1");
+  t.after(()=>{server.close();});
+  await new Promise(resolve=>server.once("listening",resolve));
+  const base="http://127.0.0.1:"+(server.address() as AddressInfo).port;
+  const native=globalThis.fetch;
+  const jar=new Map<string,string>();
+  async function call(path:string,body?:object) {
+    const json=path.startsWith("/account/key/");
+    const response=await native(base+path,{redirect:"manual",headers:{origin:ISSUER,cookie:[...jar.values()].join("; "),
+      "content-type":json?"application/json":"application/x-www-form-urlencoded"},
+      ...(body?{method:"POST",body:json?JSON.stringify(body):new URLSearchParams(body as Record<string,string>)}:{})});
+    for(const entry of response.headers.getSetCookie()) jar.set(entry.split("=")[0]!,entry.split(";")[0]!);
+    return response;
+  }
+  async function begin(action:string,code="") {
+    const r=await call("/account/key/options",{action,code});
+    assert.equal(r.status,200);
+    return await r.json() as {challenge_id:string;options:any};
+  }
+  const finish=(flow:{challenge_id:string},credential:object)=>call("/account/key/finish",{challenge_id:flow.challenge_id,credential});
+  const code=b64u(randomBytes(24));
+  await db.pool.query("INSERT INTO invites(id,code_hash,note,max_uses,expires_at) VALUES ($1,$2,'test',1,now()+interval '1 hour')",[randomUUID(),sha256(code)]);
+  const key=new Authenticator(), second=new Authenticator();
+  const landing=await (await call("/invite")).text();
+  new Script(landing.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)![1]!);
+  assert.match(landing,/Create account with a passkey/);
+  const stale=await begin("signup",code);
+  await db.pool.query("UPDATE invites SET revoked_at=now() WHERE code_hash=$1",[sha256(code)]);
+  assert.equal((await finish(stale,key.create(stale.options))).status,400);
+  assert.equal(await db.passkeyCredential(b64u(key.id)),null);
+  await db.pool.query("UPDATE invites SET revoked_at=NULL WHERE code_hash=$1",[sha256(code)]);
+  const first=await begin("signup",code);
+  const registration=key.create(first.options);
+  assert.equal((await finish(first,registration)).status,200);
+  assert.equal((await finish(first,registration)).status,400);
+  const owner=(await db.passkeyCredential(b64u(key.id)))!.userId;
+  assert.equal((await call("/account/key/options",{action:"signup",code})).status,400);
+  const home=await (await call("/account")).text();
+  assert.match(home,/Copy MCP URL/);
+  assert.match(home,/optional/);
+  const client=await db.registerClient("Test",["https://agent.example/callback"]);
+  const authorize="/oauth/authorize?"+new URLSearchParams({client_id:client.clientId,redirect_uri:client.redirectUris[0]!,state:"opaque",
+    response_type:"code",code_challenge:sha256("a".repeat(48)),code_challenge_method:"S256"});
+  assert.match(await (await call(authorize)).text(),/Allow wallet access/);
+  assert.equal((await call("/account/key/options",{action:"add"})).status,400);
+  const bad=await begin("verify");
+  assert.equal((await finish(bad,key.get(bad.options,{tamper:true}))).status,400);
+  const proof=await begin("verify");
+  const {next}=await (await finish(proof,key.get(proof.options))).json() as {next:typeof proof};
+  assert.equal((await finish(next,second.create(next.options))).status,200);
+  assert.equal((await db.passkeyCredential(b64u(second.id)))!.userId,owner);
+  jar.clear();
+  const login=await begin("login");
+  assert.equal((await finish(login,second.get(login.options))).status,200);
+  assert.match(await (await call(authorize)).text(),/Allow wallet access/);
+
+  let sub=randomUUID();
+  t.mock.method(globalThis,"fetch",async(input:string)=>new URL(input).hostname==="openidconnect.googleapis.com"
+    ? Response.json({sub,email:"backup@example.org"}) : Response.json({access_token:"test"}));
+  async function link() {
+    const start=await call("/account/link",{provider:"google"});
+    const state=new URL(start.headers.get("location")!).searchParams.get("state");
+    const page=await (await call("/auth/google/callback?code=ok&state="+state)).text();
+    assert.match(page,/Confirm backup sign-in/);
+    const flow=JSON.parse(page.match(/let pending=(.*);/)![1]!) as typeof proof;
+    return finish(flow,key.get(flow.options));
+  }
+  const other=await db.upsertIdentity("google",sub,null,null);
+  assert.equal((await link()).status,400);
+  assert.equal(await db.upsertIdentity("google",sub,null,null),other);
+  sub=randomUUID();
+  assert.equal((await link()).status,200);
+  assert.equal(await db.upsertIdentity("google",sub,null,null),owner);
+  cfg.ACCESS_MODE="closed";
+  assert.equal((await call("/account/key/options",{action:"signup",code})).status,400);
+});

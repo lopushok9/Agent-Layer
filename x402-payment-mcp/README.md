@@ -9,7 +9,7 @@ not imported, swept, renamed or displayed as the new smart wallet.
 The service exposes universal ABI/raw contract CALL batches through
 `transaction_prepare` -> `transaction_execute` -> `transaction_status`.
 Optional Stripe Link remains a separate approved-purchase integration.
-Arc tools are removed. No passkey ceremony or autonomous session keys are included.
+Arc tools are removed. Passkeys authenticate users only. Wallet signing remains with CDP.
 
 Base USDC x402 payments initially support **exact/EIP-3009 authorization only**.
 Other schemes and SIWx are disabled for this smart-account path until compatibility
@@ -470,13 +470,13 @@ subject; wallets and their keys are unchanged. Passkeys live in iCloud
 Keychain, Google Password Manager or a security key and are unlocked with
 Face ID, a fingerprint or the device PIN; user verification is required.
 
-- Sign-in and sign-up end on the same consent page as Google/GitHub.
+- MCP connections require consent. Invite signup ends on the account page.
 - Ceremony challenges are single-use, expire after five minutes and are bound
-  to the login request (or, when adding, to the pending consent).
+  to the browser or login request. Backup enrollment also binds to the account session.
 - The server checks origin (`PUBLIC_BASE_URL`), RP ID, signature and user
   verification, and stores the public key, counter, transports and whether the
   passkey is synced.
-- A new passkey account gets a new wallet. Existing Google/GitHub users add a
+- A new account gets a wallet on first use. In public mode Google/GitHub users can add a
   passkey to their account from the consent page after signing in
   (`Add a passkey for next sign-in`), so a later passkey sign-in reaches the
   same wallet. Keeping the provider login gives a recovery path if every
@@ -741,8 +741,13 @@ npm run invites -- revoke UUID
 ```
 
 By default a single link admits one account within 30 days. A link can be
-forwarded until redeemed. Send it privately. Use the same Google or GitHub
-account when connecting another browser. A matching email on a different
+forwarded until redeemed. Send it privately. Use a registered sign-in method
+when connecting another browser. A matching email on a different
 provider does not grant access. In restricted modes existing passkeys can
-still sign in to MCP. New passkey registration and addition are disabled
-so a remembered browser session cannot enroll a permanent credential.
+still sign in to MCP. In invite_only, open /invite#CODE and choose Create account with a passkey.
+An existing member can sign in with a passkey from the homepage without a code.
+After signup, the MCP URL is available immediately. Under Backup sign-in methods
+a passkey owner can optionally add another passkey or link an unused Google or
+GitHub identity. Each is an independent way to sign in, not a second factor.
+Keep a backup if possible. Without any remaining sign-in method you may lose
+access. For another passkey, choose a different device or password manager.

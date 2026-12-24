@@ -13,7 +13,7 @@ merge by email. A provider login may create an identity before admission.
 ## Journeys
 
 1. Open /invite#CODE or enter a code on the landing page. Fragment codes
-   stay out of request URLs. Opening a link consumes nothing. Choose Google
+   stay out of request URLs. Opening a link consumes nothing. Create a passkey or choose Google
    or GitHub, verify a single-use browser-bound state, then redeem atomically.
    Return the shared MCP URL and a copy button.
 2. On /oauth/authorize validate the original client, redirect, resource,
@@ -62,3 +62,22 @@ Migration 017 binds pending SSO consent to the originating browser session.
 Expiry, logout or replacement of that session invalidates outstanding approval
 forms. Already issued MCP credentials retain their normal expiry and revocation
 rules. Fresh passkey authentication and public mode do not require SSO cookies.
+
+## Passkey signup and optional backup (018)
+
+The landing page accepts a discoverable WebAuthn credential with user verification
+in invite_only. The final transaction claims a seat and writes the new user,
+identity and public credential together. A lost race may leave an unusable key
+in the device manager, but no partial account. Closed mode rejects new signups.
+Existing OAuth, MCP, PKCE, wallet creation and signing paths are unchanged.
+
+Account ceremonies use single-use five-minute challenges, same-origin POSTs
+and a secure browser binding. Only an authenticated passkey owner can add a
+backup. Adding a key requires verifying an existing one first. Provider linking
+uses the existing callback, a session-bound state and explicit passkey approval
+of the returned identity. No linking by email or merging of existing accounts.
+A provider already used to sign in separately cannot be linked. Link it from
+the account page before using it as an alternative login.
+
+Before release, apply migrations through 018 and test the intended RP domain
+with real devices. Browser enrollment and SSO are distinct from wallet signing.
