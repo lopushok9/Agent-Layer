@@ -101,7 +101,12 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   const session = cookie(signed,"__Host-wallet-session");
   const home=await (await call(location(signed),session)).text();
   assert.match(home,/Copy MCP URL/);
-  assert.match(home,/<details class="setup"><summary>Connect from the terminal/);
+  assert.match(home,/<section class="setup"[^>]*><h2 id="terminal">Terminal/);
+  assert.doesNotMatch(home,/<details class="setup"/);
+  for (const id of ["codex","claude"]) {
+    assert.ok(home.includes(`<code hidden id="${id}">`));
+    assert.ok(home.includes(`data-copy="${id}"`));
+  }
   assert.ok(home.includes(`codex mcp add x402-agent-layer-tech --url ${issuer}/mcp</code>`));
   assert.ok(home.includes(`claude mcp add --transport http agentlayer-x402 ${issuer}/mcp</code>`));
   assert.ok(!home.includes(code));

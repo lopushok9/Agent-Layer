@@ -48,12 +48,11 @@ function page(res: Response, title: string, body: string, script = "") {
 input,code.endpoint{font:14px monospace;display:block;padding:14px;border:1px solid #ddd;border-radius:12px;width:100%;margin:12px 0;overflow-wrap:anywhere}
 button{cursor:pointer}main{min-width:0;overflow-wrap:anywhere}.actions button{width:100%}
 .setup{margin-top:22px;border-top:1px solid #e5e5e5;padding-top:16px}
-.setup summary{cursor:pointer;font-size:14px;font-weight:500}
-.setup section{margin-top:16px}
-.setup h2{display:flex;align-items:center;justify-content:space-between;font-size:14px;margin:0}
-.setup button{font:inherit;font-weight:400;color:#404040;background:none;border:0;text-decoration:underline;text-underline-offset:3px;padding:8px}
-.setup code{display:block;background:#efefed;border-radius:10px;padding:12px;font:13px/1.55 monospace;overflow-wrap:anywhere;user-select:all}
-.setup p{font-size:13px;color:#525252;margin:8px 0}
+.setup h2{margin:0 0 6px;font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#666}
+.setup .row{display:flex;align-items:center;justify-content:space-between;font-size:14px;min-height:44px}
+.setup button{font:inherit;font-size:13px;font-weight:500;color:#262626;background:white;border:1px solid #ddd;border-radius:8px;padding:7px 14px}
+.setup button:hover{background:#f5f5f4}
+.setup code:not([hidden]){display:block;font:13px/1.5 monospace;overflow-wrap:anywhere;user-select:all}
 </style></head><body><main>${brand()}<div class="eyebrow">Private beta</div><h1>${html(title)}</h1>
 ${body}</main><script nonce="${nonce}">${script}</script></body></html>`);
 }
@@ -79,16 +78,14 @@ function cliSetup(resource:string) {
   // Keep the copied command on one line even when it wraps on mobile.
   const url = /^[a-zA-Z0-9:/._-]+$/.test(resource) ? resource : "'"+resource.replaceAll("'","'\\''")+"'";
   const clients = [
-    ["codex","Codex CLI",`codex mcp add x402-agent-layer-tech --url ${url}`,
-      "Follow the browser prompt. If it doesn’t open, run codex mcp login x402-agent-layer-tech."],
-    ["claude","Claude Code CLI",`claude mcp add --transport http agentlayer-x402 ${url}`,
-      "Run this in your project. Open Claude Code there, type /mcp and select agentlayer-x402 to authenticate."]
+    ["codex","Codex CLI",`codex mcp add x402-agent-layer-tech --url ${url}`],
+    ["claude","Claude Code CLI",`claude mcp add --transport http agentlayer-x402 ${url}`]
   ] as const;
-  return `<details class="setup"><summary>Connect from the terminal</summary>
-    ${clients.map(([id,title,command,hint])=>`<section>
-      <h2>${title}<button type="button" data-copy="${id}" aria-label="Copy ${title} command">Copy</button></h2>
-      <code id="${id}">${html(command)}</code><p>${hint}</p>
-    </section>`).join("")}</details>`;
+  return `<section class="setup" aria-labelledby="terminal"><h2 id="terminal">Terminal</h2>
+    ${clients.map(([id,title,command])=>`
+      <div class="row"><span>${title}</span><button type="button" data-copy="${id}" aria-label="Copy ${title} command">Copy</button></div>
+      <code hidden id="${id}">${html(command)}</code>`).join("")}</section>`;
+
 }
 
 const copyScript = `
@@ -100,8 +97,10 @@ document.querySelectorAll("[data-copy]").forEach(function(button){
     clearTimeout(timer);
     try {
       await navigator.clipboard.writeText(target.textContent);
+      if(target.closest(".setup")) target.hidden=true;
       button.textContent="Copied";
     } catch {
+      target.hidden=false;
       const range=document.createRange();
       range.selectNodeContents(target);
       const selection=window.getSelection();
