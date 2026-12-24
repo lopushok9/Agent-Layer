@@ -28,6 +28,16 @@ test("restricted access fails closed for both bearer formats without membership"
   for (const token of ["jwt","alx402_personal"]) await assert.rejects(verifier.verifyAccessToken(token));
 });
 
+test("Postgres: parallel first logins share an identity and public enrollment survives cutover", {skip:!url}, async t=>{
+  const db = new Store(url!,true);
+  t.after(()=>db.close());
+  await db.migrate();
+  const subject = randomUUID();
+  const users = await Promise.all(Array.from({length:5},()=>db.upsertIdentity("google",subject,null,null)));
+  assert.equal(new Set(users).size,1);
+  assert.equal(await allowed(config,db,users[0]!),true);
+});
+
 test("Postgres: concurrent claims, repeat redemption, expiration and revocation", {skip:!url}, async t=>{
   const db = new Store(url!);
   t.after(()=>db.close());
@@ -99,6 +109,9 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   assert.match(consent,/member@example.org/);
   assert.doesNotMatch(consent,/passkey-add/);
   const consent_token = consent.match(/name="consent_token" value="([^"]+)"/)![1]!;
+  for (const wrong of ["", "__Host-wallet-session="+randomToken()]) {
+    assert.equal((await call("/oauth/consent",wrong,{decision:"allow",consent_token})).status,400);
+  }
   const approved = await call("/oauth/consent",session,{decision:"allow",consent_token});
   assert.equal(new URL(location(approved)).searchParams.get("state"),"opaque");
   const exchange = {grant_type:"authorization_code",code:consent_token,client_id:client.clientId,
@@ -108,7 +121,9 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   assert.equal((await call("/oauth/token","",exchange)).status,400);
   const refresh = {client_id:client.clientId,grant_type:"refresh_token",refresh_token:issued.refresh_token};
   assert.equal((await call("/oauth/token","",refresh)).status,200);
+  const stale = (await (await call(authorize,session)).text()).match(/name="consent_token" value="([^"]+)"/)![1]!;
   assert.equal((await call("/account/logout",session,{})).status,303);
+  assert.equal((await call("/oauth/consent",session,{decision:"allow",consent_token:stale})).status,400);
   const login = await (await call(authorize,session)).text();
   assert.match(login,/Continue with Google/);
   const google = await call(login.match(/href="(\/auth\/google\/start[^"]+)"/)![1]!);

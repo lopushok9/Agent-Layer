@@ -65,7 +65,9 @@ export class Store {
   async upsertIdentity(provider: string, providerSubject: string, displayName: string | null, email: string | null): Promise<string> {
     const c = await this.pool.connect();
     try { await c.query("BEGIN");
-      let r = await c.query(`SELECT user_id FROM oauth_identities WHERE provider=$1 AND provider_subject=$2 FOR UPDATE`, [provider, providerSubject]);
+      // FOR UPDATE cannot lock a missing identity during simultaneous first logins.
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [JSON.stringify([provider,providerSubject])]);
+      const r = await c.query(`SELECT user_id FROM oauth_identities WHERE provider=$1 AND provider_subject=$2 FOR UPDATE`, [provider, providerSubject]);
       let userId: string;
       const created = !r.rowCount;
       if (r.rowCount) userId = r.rows[0].user_id;
@@ -127,21 +129,24 @@ export class Store {
   async createAuthorizationCode(state: LoginState, userId: string, ttlSeconds: number): Promise<string> {
     const code=randomTokenCompat(); await this.pool.query(`INSERT INTO oauth_codes(code_hash,user_id,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now()+($8*interval '1 second'))`,[sha256(code),userId,state.clientId,state.redirectUri,state.codeChallenge,state.resource,state.scope,ttlSeconds]); return code;
   }
-  async createPendingConsent(state:LoginState,userId:string,ttlSeconds:number):Promise<string>{
+  async createPendingConsent(state:LoginState,userId:string,ttlSeconds:number,binding:string|null=null):Promise<string>{
     const token=randomTokenCompat();
-    await this.pool.query(`INSERT INTO oauth_pending_consents(token_hash,user_id,client_id,redirect_uri,oauth_state,code_challenge,resource,scope,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+($9*interval '1 second'))`,[sha256(token),userId,state.clientId,state.redirectUri,state.state,state.codeChallenge,state.resource,state.scope,ttlSeconds]);
+    await this.pool.query(`INSERT INTO oauth_pending_consents(token_hash,user_id,client_id,redirect_uri,oauth_state,code_challenge,resource,scope,expires_at,browser_session_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+($9*interval '1 second'),$10)`,[sha256(token),userId,state.clientId,state.redirectUri,state.state,state.codeChallenge,state.resource,state.scope,ttlSeconds,binding]);
     return token;
   }
-  async approvePendingConsent(token:string):Promise<AuthorizationCode|null>{
+  async approvePendingConsent(token:string,binding:string|null=null):Promise<AuthorizationCode|null>{
     const tokenHash=sha256(token);const c=await this.pool.connect();
-    try{await c.query("BEGIN");const r=await c.query(`SELECT * FROM oauth_pending_consents WHERE token_hash=$1 AND expires_at>now() FOR UPDATE`,[tokenHash]);
+    try{await c.query("BEGIN");const r=await c.query(`SELECT * FROM oauth_pending_consents WHERE token_hash=$1 AND expires_at>now()
+      AND (browser_session_hash IS NULL OR (browser_session_hash=$2 AND EXISTS (
+        SELECT 1 FROM browser_sessions b WHERE b.token_hash=$2 AND b.expires_at>now()
+        AND b.user_id=oauth_pending_consents.user_id))) FOR UPDATE`,[tokenHash,binding]);
       if(!r.rowCount){await c.query("ROLLBACK");return null;}const x=r.rows[0];
       if(!x.approved_at){await c.query(`INSERT INTO oauth_codes(code_hash,user_id,client_id,redirect_uri,code_challenge,resource,scope,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[tokenHash,x.user_id,x.client_id,x.redirect_uri,x.code_challenge,x.resource,x.scope,x.expires_at]);await c.query(`UPDATE oauth_pending_consents SET approved_at=now() WHERE token_hash=$1`,[tokenHash]);}
       await c.query("COMMIT");return{id:"",userId:x.user_id,clientId:x.client_id,redirectUri:x.redirect_uri,state:x.oauth_state,codeChallenge:x.code_challenge,resource:x.resource,scope:x.scope};
     }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
   }
-  async denyPendingConsent(token:string):Promise<AuthorizationCode|null>{
-    const r=await this.pool.query(`DELETE FROM oauth_pending_consents WHERE token_hash=$1 AND approved_at IS NULL AND expires_at>now() RETURNING *`,[sha256(token)]);if(!r.rowCount)return null;const x=r.rows[0];return{id:"",userId:x.user_id,clientId:x.client_id,redirectUri:x.redirect_uri,state:x.oauth_state,codeChallenge:x.code_challenge,resource:x.resource,scope:x.scope};
+  async denyPendingConsent(token:string,binding:string|null=null):Promise<AuthorizationCode|null>{
+    const r=await this.pool.query(`DELETE FROM oauth_pending_consents WHERE token_hash=$1 AND approved_at IS NULL AND expires_at>now() AND (browser_session_hash IS NULL OR browser_session_hash=$2) RETURNING *`,[sha256(token),binding]);if(!r.rowCount)return null;const x=r.rows[0];return{id:"",userId:x.user_id,clientId:x.client_id,redirectUri:x.redirect_uri,state:x.oauth_state,codeChallenge:x.code_challenge,resource:x.resource,scope:x.scope};
   }
   async consumeAuthorizationCode(code: string): Promise<AuthorizationCode | null> {
     const r=await this.pool.query(`DELETE FROM oauth_codes WHERE code_hash=$1 AND expires_at>now() RETURNING *`,[sha256(code)]); if(!r.rowCount)return null; const x=r.rows[0]; return {id:"",userId:x.user_id,clientId:x.client_id,redirectUri:x.redirect_uri,state:"",codeChallenge:x.code_challenge,resource:x.resource,scope:x.scope};
@@ -238,7 +243,7 @@ export function previewUnavailableMessage(row:{used?:boolean;expired?:boolean}|u
 }
 
 // Applied in order on every start; each file must stay idempotent.
-export const MIGRATIONS = ["001_initial.sql", "002_personal_tokens.sql", "003_arc_transfers.sql", "004_request_headers.sql", "005_preview_challenge.sql", "006_link_wallet.sql", "007_smart_wallets.sql", "008_managed_swaps.sql", "009_user_operation_proof.sql", "010_nonce_cancellation.sql", "011_wallet_replacements.sql", "012_wallet_signatures.sql", "013_dapp_connections.sql", "014_passkeys.sql", "015_usage_events.sql", "016_invites.sql"] as const;
+export const MIGRATIONS = ["001_initial.sql", "002_personal_tokens.sql", "003_arc_transfers.sql", "004_request_headers.sql", "005_preview_challenge.sql", "006_link_wallet.sql", "007_smart_wallets.sql", "008_managed_swaps.sql", "009_user_operation_proof.sql", "010_nonce_cancellation.sql", "011_wallet_replacements.sql", "012_wallet_signatures.sql", "013_dapp_connections.sql", "014_passkeys.sql", "015_usage_events.sql", "016_invites.sql", "017_consent_session.sql"] as const;
 const migrationFile=(name:string)=>readFile(new URL(`../migrations/${name}`,import.meta.url),"utf8");
 // Concurrent starts (several replicas, migrate:prod beside the app, parallel
 // test files) race IF NOT EXISTS DDL on catalog indexes such as

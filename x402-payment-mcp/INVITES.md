@@ -57,3 +57,8 @@ Rollback by setting public, retaining all tables and grants.
   The account session never substitutes for the Link identity check.
 - For local integration tests set TEST_DATABASE_URL to an isolated PostgreSQL
   database, then run npm run check, npm test and npm run build.
+
+Migration 017 binds pending SSO consent to the originating browser session.
+Expiry, logout or replacement of that session invalidates outstanding approval
+forms. Already issued MCP credentials retain their normal expiry and revocation
+rules. Fresh passkey authentication and public mode do not require SSO cookies.

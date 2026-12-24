@@ -1,4 +1,4 @@
-import { browserAccess } from "./browser.js";
+import { browserAccess, browserSessionHash } from "./browser.js";
 import { restricted, allowed } from "./access.js";
 import { readFile } from "node:fs/promises";
 import express, { type Request, type Response } from "express";
@@ -17,7 +17,7 @@ const BRAND_LOGO_URL = "https://www.agent-layer.tech/android-chrome-512x512.png"
 export function oauthRouter(config: Config, store: Store, tokens: TokenService, link: LinkService | null = null) {
   const router = express.Router();
   const browser = restricted(config) ? browserAccess(router,config,store,
-    (res,state,user,label)=>showConsent(res,store,config,state,user,false,label)) : null;
+    (res,state,user,label,binding)=>showConsent(res,store,config,state,user,false,label,binding)) : null;
   async function linkIdentity(user: string) {
     if (!await allowed(config,store,user)) throw Error("Wallet access required");
     return user;
@@ -73,7 +73,8 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
   router.post("/oauth/consent",express.urlencoded({extended:false,limit:"8kb"}),asyncRoute(async(req,res)=>{
     const consentToken=requiredBody(req,"consent_token");const decision=requiredBody(req,"decision");
     if(decision!=="allow"&&decision!=="deny")return oauthJsonError(res,400,"invalid_request","invalid consent decision");
-    const grant=decision==="allow"?await store.approvePendingConsent(consentToken):await store.denyPendingConsent(consentToken);
+    const binding = browserSessionHash(req);
+    const grant=decision==="allow"?await store.approvePendingConsent(consentToken,binding):await store.denyPendingConsent(consentToken,binding);
     if(!grant)return oauthJsonError(res,400,"invalid_request","authorization request is invalid or expired");
     store.usage?.record({kind:"auth",name:`consent_${decision}`,userId:grant.userId,clientId:grant.clientId,ok:true});
     if(decision==="deny")return redirectOAuthError(res,grant,"access_denied","The user denied the authorization request");
@@ -167,10 +168,10 @@ async function startProvider(req:Request,res:Response,store:Store,tokens:TokenSe
 async function consumeCallbackState(req:Request,store:Store,tokens:TokenService,provider:"google"|"github"){
   const providerState=requiredQuery(req,"state");const stateId=await tokens.verifyProviderState(providerState,provider);const row=await store.consumeLoginState(stateId);if(!row)throw new Error("invalid or expired login state");return row;
 }
-async function showConsent(res:Response,store:Store,config:Config,state:Awaited<ReturnType<typeof consumeCallbackState>>,userId:string,offerPasskey=true,label=""){
+async function showConsent(res:Response,store:Store,config:Config,state:Awaited<ReturnType<typeof consumeCallbackState>>,userId:string,offerPasskey=true,label="",binding:string|null=null){
   if (!await allowed(config,store,userId)) return redirectOAuthError(res,state,"access_denied","Wallet access required");
   const client=await store.getClient(state.clientId);if(!client)throw new Error("OAuth client no longer exists");
-  const consentToken=await store.createPendingConsent(state,userId,config.AUTH_CODE_TTL_SECONDS);
+  const consentToken=await store.createPendingConsent(state,userId,config.AUTH_CODE_TTL_SECONDS,binding);
   const switchUrl = "/oauth/authorize?"+new URLSearchParams({
     client_id:state.clientId,redirect_uri:state.redirectUri,state:state.state,code_challenge:state.codeChallenge,
     code_challenge_method:"S256",response_type:"code",resource:state.resource,scope:state.scope,switch_account:"1"

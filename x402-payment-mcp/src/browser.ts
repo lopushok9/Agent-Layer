@@ -6,7 +6,7 @@ import { randomToken, sha256 } from "./security.js";
 import { asyncRoute, brand, html, pageStyles, providerAuthorizationUrl, secureHtml, withinOAuthLimits } from "./oauth.js";
 
 type Provider = "google" | "github";
-type Consent = (res: Response, state: LoginState, user: string, label: string) => Promise<unknown>;
+type Consent = (res: Response, state: LoginState, user: string, label: string, binding: string) => Promise<unknown>;
 const sessionName = "__Host-wallet-session";
 const bindingName = "__Host-wallet-login";
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "lax", path: "/" } as const;
@@ -16,6 +16,11 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 function cookie(req: Request, name: string) {
   return req.headers.cookie?.split(/;\s*/).find(x => x.startsWith(name+"="))?.slice(name.length+1) || "";
+}
+
+export function browserSessionHash(req: Request) {
+  const token = cookie(req,sessionName);
+  return token ? sha256(token) : null;
 }
 
 async function session(req: Request, store: Store) {
@@ -45,7 +50,7 @@ button{cursor:pointer}main{min-width:0;overflow-wrap:anywhere}.actions button{wi
 ${body}</main><script nonce="${nonce}">${script}</script></body></html>`);
 }
 
-const codeInput = '<label>Invitation code<input id="code" name="code" autocomplete="off" spellcheck="false" maxlength="32" pattern="[A-Za-z0-9_-]{32}"></label>';
+const codeInput = '<label>Invitation code<input id="code" name="code" autocomplete="off" spellcheck="false" maxlength="32" pattern="[A-Za-z0-9_\\-]{32}"></label>';
 const logout = '<form action="/account/logout" method="post"><button class="linkish">Sign out</button></form>';
 function login(res: Response, config: Config) {
   const invite = config.ACCESS_MODE === "invite_only";
@@ -85,7 +90,7 @@ export function browserAccess(router: Router, config: Config, store: Store, cons
       `document.querySelector("#copy").onclick=async function(){try{await navigator.clipboard.writeText(document.querySelector("#url").textContent);this.textContent="Copied"}catch{this.textContent="Select and copy the URL above"}}`);
     const state = await store.consumeLoginState(loginId);
     if (!state) return restart(res);
-    await consent(res,state,user,label);
+    await consent(res,state,user,label,browserSessionHash(req)!);
     return true;
   }
 
@@ -131,6 +136,7 @@ export function browserAccess(router: Router, config: Config, store: Store, cons
   router.post("/account/:action",asyncRoute(async(req,res)=>{
     if (req.get("origin") !== new URL(config.issuer).origin) return res.sendStatus(403);
     if (req.params.action==="logout") {
+      res.clearCookie(bindingName,cookieOptions);
       await signOut(req,res,store);
       return res.redirect(303,"/");
     }
