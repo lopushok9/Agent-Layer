@@ -1,0 +1,42 @@
+# Hosted wallet private beta
+
+## Access contract
+
+Keep one public MCP URL, discovery, dynamic client registration and both
+provider callback URLs. A client registration never grants wallet access.
+ACCESS_MODE defaults to public for a safe rollout. In invite_only a new
+identity must redeem a valid code. In closed only previously admitted users
+can connect. Existing users at migration time keep access, including those
+without a provisioned wallet. Provider + subject identifies the user. Never
+merge by email. A provider login may create an identity before admission.
+
+## Journeys
+
+1. Open /invite#CODE or enter a code on the landing page. Fragment codes
+   stay out of request URLs. Opening a link consumes nothing. Choose Google
+   or GitHub, verify a single-use browser-bound state, then redeem atomically.
+   Return the shared MCP URL and a copy button.
+2. On /oauth/authorize validate the original client, redirect, resource,
+   PKCE and scopes. A valid browser session skips provider login only.
+   Display the account and require explicit consent for every new grant.
+   Allow switching accounts. Without a session, sign in and allow manual
+   redemption while preserving the original short-lived MCP login request.
+3. On another device repeat provider login with the same identity. Access
+   survives cookie expiry. Logout deletes the browser session only. Token
+   management and Stripe Link retain independent identity checks.
+
+## Invariants and acceptance
+
+Store hashes of codes and opaque cookies. Secure HttpOnly SameSite=Lax
+sessions expire after 30 days. Reject cross-origin form submissions.
+Expired, exhausted and revoked invitations cannot grant access. One user
+consumes at most one seat even under concurrent requests. Revoking a code
+stops future redemptions only. Deny missing membership on OAuth grants,
+refresh, personal tokens, authenticated MCP and Link entry. No changes to
+signing, wallet provisioning, tool scopes or transaction approvals.
+
+Test public compatibility, restricted mode, expiry, races, callback replay,
+SSO consent and logout. Run checks and build before rollout. Review existing
+users and wallets before migration. Pause new registrations at cutover or
+reconcile users created during a rolling release before enabling invite_only.
+Rollback by setting public, retaining all tables and grants.
