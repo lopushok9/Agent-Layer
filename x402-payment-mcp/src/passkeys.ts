@@ -24,7 +24,7 @@ export function passkeyRoutes(router: Router, config: Config, store: Store, show
     res.set("Cache-Control", "no-store");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const mode = body.mode;
-    if (mode === "register" && restricted(config)) return h.jsonError(res,403,"access_denied","Registration is restricted");
+    if ((mode === "register" || mode === "add") && restricted(config)) return h.jsonError(res,403,"access_denied","Registration is restricted");
     if (mode === "login" || mode === "register") {
       if (!await h.limits(req, store, `passkey_${mode}`, mode === "register" ? 10 : 60, 3600, mode === "register" ? 500 : 5000)) return h.jsonError(res, 429, "temporarily_unavailable", "too many passkey requests");
       const loginState = typeof body.login_state === "string" ? body.login_state : "";
@@ -83,6 +83,7 @@ export function passkeyRoutes(router: Router, config: Config, store: Store, show
   router.post("/auth/passkey/add", express.json({ limit: "16kb" }), h.asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (restricted(config)) return h.jsonError(res,403,"access_denied","Registration is restricted");
     const challenge = await store.consumePasskeyChallenge(String(body.challenge_id ?? ""), "add");
     const consentToken = typeof body.consent_token === "string" ? body.consent_token : "";
     if (!challenge?.consentTokenHash || !consentToken || !safeEqual(sha256(consentToken), challenge.consentTokenHash)) return h.jsonError(res, 400, "invalid_request", "this passkey request expired; try again");
