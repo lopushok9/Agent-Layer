@@ -36,7 +36,7 @@ async function signOut(req: Request, res: Response, store: Store) {
 
 function page(res: Response, title: string, body: string, script = "") {
   const nonce = randomToken(16);
-  return secureHtml(res,nonce,"'self' https://accounts.google.com https://github.com").send(`<!doctype html>
+  return secureHtml(res,nonce,"'self' https://accounts.google.com https://github.com").set("Referrer-Policy","same-origin").send(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${html(title)} · AgentLayer</title><style>${pageStyles()}
 input,code.endpoint{font:14px monospace;display:block;padding:14px;border:1px solid #ddd;border-radius:12px;width:100%;margin:12px 0;overflow-wrap:anywhere}

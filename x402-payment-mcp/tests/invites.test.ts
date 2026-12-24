@@ -74,7 +74,9 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   const cookie = (r:Response,name:string)=>r.headers.getSetCookie().find(s=>s.startsWith(name+"=")&&!s.startsWith(name+"=;"))!.split(";")[0]!;
   const location = (r:Response)=>r.headers.get("location")!;
   const code = await invite(db);
-  assert.match(await (await call("/")).text(),/Private beta/);
+  const landing = await call("/");
+  assert.equal(landing.headers.get("referrer-policy"),"same-origin");
+  assert.match(await landing.text(),/Private beta/);
   assert.equal((await call("/account/start","",{provider:"github",code},"https://other.example")).status,403);
   const start = await call("/account/start","",{provider:"github",code});
   const provider = new URL(location(start));
