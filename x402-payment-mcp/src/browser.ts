@@ -48,7 +48,7 @@ function page(res: Response, title: string, body: string, script = "") {
 input,code.endpoint{font:14px monospace;display:block;padding:14px;border:1px solid #ddd;border-radius:12px;width:100%;margin:12px 0;overflow-wrap:anywhere}
 button{cursor:pointer}main{min-width:0;overflow-wrap:anywhere}.actions button{width:100%}
 .setup{margin-top:22px;border-top:1px solid #e5e5e5;padding-top:16px}
-.setup h2{margin:0 0 6px;font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#666}
+.setup .hint{margin:6px 0 0;text-align:center;font-size:13px;color:#666}
 .setup .row{display:flex;align-items:center;justify-content:space-between;font-size:14px;min-height:44px}
 .setup button{font:inherit;font-size:13px;font-weight:500;color:#262626;background:white;border:1px solid #ddd;border-radius:8px;padding:7px 14px}
 .setup button:hover{background:#f5f5f4}
@@ -81,10 +81,11 @@ function cliSetup(resource:string) {
     ["codex","Codex CLI",`codex mcp add x402-agent-layer-tech --url ${url}`],
     ["claude","Claude Code CLI",`claude mcp add --transport http agentlayer-x402 ${url}`]
   ] as const;
-  return `<section class="setup" aria-labelledby="terminal"><h2 id="terminal">Terminal</h2>
+  return `<section class="setup" aria-label="Terminal commands">
     ${clients.map(([id,title,command])=>`
       <div class="row"><span>${title}</span><button type="button" data-copy="${id}" aria-label="Copy ${title} command">Copy</button></div>
-      <code hidden id="${id}">${html(command)}</code>`).join("")}</section>`;
+      <code hidden id="${id}">${html(command)}</code>`).join("")}
+    <p class="hint">Paste the command into your terminal.</p></section>`;
 
 }
 
