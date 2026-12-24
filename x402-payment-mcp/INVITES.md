@@ -40,3 +40,20 @@ SSO consent and logout. Run checks and build before rollout. Review existing
 users and wallets before migration. Pause new registrations at cutover or
 reconcile users created during a rolling release before enabling invite_only.
 Rollback by setting public, retaining all tables and grants.
+
+## Release checklist
+
+- Count users and wallets before applying 016. The backfill includes every
+  user record. Review this scope before deploying. Public-mode logins also
+  record membership, so switching to public opens enrollment.
+- Set ACCESS_MODE explicitly on all replicas for the cutover. Confirm new
+  identities without invitations cannot access tools. Identity rows alone
+  do not imply admission. Check user_access for membership.
+- Test one link through each actual OAuth provider, then connect a fresh
+  MCP client in the same browser and verify the consent screen and scope.
+  Starting another provider login in the same browser replaces the pending
+  binding cookie. Restart the first flow if needed.
+- Recheck existing OAuth refresh, personal tokens and Link reconfirmation.
+  The account session never substitutes for the Link identity check.
+- For local integration tests set TEST_DATABASE_URL to an isolated PostgreSQL
+  database, then run npm run check, npm test and npm run build.

@@ -720,3 +720,29 @@ Normal first-wallet creation remains available. Existing archived wallet records
 guards remain active. They preserve the already-created wallet and its former
 wallet's unresolved operation without resetting signatures or moving funds.
 OAuth/PAT scopes and payer binding of existing payment previews are unchanged.
+
+## Private beta
+
+See [INVITES.md](INVITES.md) for admission rules and rollout. Set ACCESS_MODE to
+`invite_only` to enable the invite landing page and browser SSO, or `closed` to
+stop redemptions while retaining member access. The default `public` keeps
+the original login and landing page. No provider callback or MCP URL changes.
+
+Run from a trusted terminal with DATABASE_URL and PUBLIC_BASE_URL for the
+intended environment after migration 016. Creation prints secret links once.
+Do not log or publish the output. In the runtime image use
+`node dist/scripts/invites.js` in place of `npm run invites --`.
+
+```sh
+npm run invites -- create --count 10 --days 30 --note friends
+npm run invites -- create --uses 25 --days 7 --note partner
+npm run invites -- list
+npm run invites -- revoke UUID
+```
+
+By default a single link admits one account within 30 days. A link can be
+forwarded until redeemed. Send it privately. Use the same Google or GitHub
+account when connecting another browser. A matching email on a different
+provider does not grant access. In restricted modes existing passkeys can
+still sign in to MCP. New passkey registration and addition are disabled
+so a remembered browser session cannot enroll a permanent credential.

@@ -53,8 +53,8 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   t.after(()=>db.close());
   await db.migrate();
   const app = express();
-  const cfg = {...config};
-  app.use(express.urlencoded({extended:false}),oauthRouter(cfg,db,{} as TokenService));
+  const cfg = {...config,REFRESH_TOKEN_TTL_SECONDS:3600,ACCESS_TOKEN_TTL_SECONDS:900};
+  app.use(express.urlencoded({extended:false}),oauthRouter(cfg,db,{accessToken:async()=>"access"} as unknown as TokenService));
   const server = app.listen(0,"127.0.0.1");
   t.after(()=>{server.close();});
   await new Promise(resolve=>server.once("listening",resolve));
@@ -101,6 +101,13 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   const consent_token = consent.match(/name="consent_token" value="([^"]+)"/)![1]!;
   const approved = await call("/oauth/consent",session,{decision:"allow",consent_token});
   assert.equal(new URL(location(approved)).searchParams.get("state"),"opaque");
+  const exchange = {grant_type:"authorization_code",code:consent_token,client_id:client.clientId,
+    redirect_uri:redirect,code_verifier:"a".repeat(48)};
+  const issued = await (await call("/oauth/token","",exchange)).json() as {refresh_token:string;scope:string};
+  assert.equal(issued.scope,"wallet:transact");
+  assert.equal((await call("/oauth/token","",exchange)).status,400);
+  const refresh = {client_id:client.clientId,grant_type:"refresh_token",refresh_token:issued.refresh_token};
+  assert.equal((await call("/oauth/token","",refresh)).status,200);
   assert.equal((await call("/account/logout",session,{})).status,303);
   const login = await (await call(authorize,session)).text();
   assert.match(login,/Continue with Google/);
@@ -113,6 +120,9 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   const loginId = form.match(/name="login" value="([^"]+)"/)![1]!;
   const account = form.match(/name="account" value="([^"]+)"/)![1]!;
   const data = {login:loginId,account,code:await invite(db)};
+  const denied = await db.createRefreshToken(account,client.clientId,"x402:pay",3600);
+  assert.equal((await call("/oauth/token","",{...refresh,refresh_token:denied})).status,400);
+  assert.equal((await call("/auth/passkey/options","",{mode:"register"})).status,403);
   cfg.ACCESS_MODE="closed";
   assert.equal((await call("/account/redeem",otherSession,data)).status,403);
   cfg.ACCESS_MODE="invite_only";
