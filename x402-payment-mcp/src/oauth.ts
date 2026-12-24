@@ -89,17 +89,21 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
 
   const googleConfig=config.GOOGLE_CLIENT_ID&&config.GOOGLE_CLIENT_SECRET?{id:config.GOOGLE_CLIENT_ID,secret:config.GOOGLE_CLIENT_SECRET}:null;
   if(googleConfig){
-    const identity=async(req:Request)=>{
+    const readProfile=async(req:Request)=>{
       const code = requiredQuery(req, "code");
       const token = await postForm("https://oauth2.googleapis.com/token", { code, client_id:googleConfig.id, client_secret:googleConfig.secret, redirect_uri:`${config.issuer}/auth/google/callback`, grant_type:"authorization_code" });
       const profile = await getJson("https://openidconnect.googleapis.com/v1/userinfo", String(token.access_token));
       if (typeof profile.sub !== "string") throw new Error("Google did not return a subject");
-      return store.upsertIdentity("google", profile.sub, stringOrNull(profile.name), stringOrNull(profile.email));
+      return {subject:profile.sub,name:stringOrNull(profile.name),email:stringOrNull(profile.email)};
+    };
+    const identity=async(req:Request)=>{
+      const p=await readProfile(req);
+      return store.upsertIdentity("google",p.subject,p.name,p.email);
     };
     router.get("/auth/google/callback", asyncRoute(async (req, res) => {
       if(isTokenManagerState(String(req.query.state??"")))return tokenManagerCallback(req,res,store,tokens,config,"google",()=>identity(req));
       if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"google",()=>identity(req).then(linkIdentity));
-      if (browser) return browser.callback(req,res,"google",()=>identity(req));
+      if (browser) return browser.callback(req,res,"google",()=>readProfile(req));
       const state = await consumeCallbackState(req, store,tokens,"google");
       if(typeof req.query.error==="string")return redirectOAuthError(res,state,providerError(req.query.error),"Google sign-in was not completed");
       await showConsent(res, store, config, state, await identity(req));
@@ -107,17 +111,21 @@ export function oauthRouter(config: Config, store: Store, tokens: TokenService, 
   }
   const githubConfig=config.GITHUB_CLIENT_ID&&config.GITHUB_CLIENT_SECRET?{id:config.GITHUB_CLIENT_ID,secret:config.GITHUB_CLIENT_SECRET}:null;
   if(githubConfig){
-    const identity=async(req:Request)=>{
+    const readProfile=async(req:Request)=>{
       const code = requiredQuery(req, "code");
       const token = await postForm("https://github.com/login/oauth/access_token", { code, client_id:githubConfig.id, client_secret:githubConfig.secret, redirect_uri:`${config.issuer}/auth/github/callback` });
       const profile = await getJson("https://api.github.com/user", String(token.access_token), { "User-Agent":"AgentLayer-x402-MCP", Accept:"application/vnd.github+json" });
       if (typeof profile.id !== "number" && typeof profile.id !== "string") throw new Error("GitHub did not return a subject");
-      return store.upsertIdentity("github", String(profile.id), stringOrNull(profile.name ?? profile.login), stringOrNull(profile.email));
+      return {subject:String(profile.id),name:stringOrNull(profile.name ?? profile.login),email:stringOrNull(profile.email)};
+    };
+    const identity=async(req:Request)=>{
+      const p=await readProfile(req);
+      return store.upsertIdentity("github",p.subject,p.name,p.email);
     };
     router.get("/auth/github/callback", asyncRoute(async (req, res) => {
       if(isTokenManagerState(String(req.query.state??"")))return tokenManagerCallback(req,res,store,tokens,config,"github",()=>identity(req));
       if(link&&isLinkConnectState(String(req.query.state??"")))return linkConnectCallback(req,res,link,tokens,config.issuer,"github",()=>identity(req).then(linkIdentity));
-      if (browser) return browser.callback(req,res,"github",()=>identity(req));
+      if (browser) return browser.callback(req,res,"github",()=>readProfile(req));
       const state = await consumeCallbackState(req, store,tokens,"github");
       if(typeof req.query.error==="string")return redirectOAuthError(res,state,providerError(req.query.error),"GitHub sign-in was not completed");
       await showConsent(res, store, config, state, await identity(req));

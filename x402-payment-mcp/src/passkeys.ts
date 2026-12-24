@@ -97,15 +97,20 @@ export function passkeyRoutes(router: Router, config: Config, store: Store, show
     return res.json({ ok: true, backed_up: saved.backedUp });
   }));
 
-  async function register(credential: Record<string, unknown>, expectedChallenge: string) {
+  function register(credential: Record<string, unknown>, challenge: string) {
+    return verifyNewKey(config,credential,challenge);
+  }
+}
+
+export async function verifyNewKey(config: Config, credential: Record<string, unknown>, expectedChallenge: string) {
+    const origin = new URL(config.issuer).origin, rpID = config.passkeyRpId;
     const v = await verifyRegistrationResponse({ response: credential as unknown as RegistrationResponseJSON, expectedChallenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true }).catch(() => null);
     if (!v?.verified) return null;
     const { credential: c, credentialDeviceType, credentialBackedUp } = v.registrationInfo;
     return { id: c.id, publicKey: c.publicKey as Uint8Array, counter: c.counter, transports: (c.transports ?? []).filter(t => typeof t === "string").slice(0, 8), deviceType: credentialDeviceType, backedUp: credentialBackedUp };
   }
-}
 
-function parseCredential(raw: unknown): Record<string, unknown> & { id: string } | null {
+export function parseCredential(raw: unknown): Record<string, unknown> & { id: string } | null {
   if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { return null; } }
   if (!raw || typeof raw !== "object") return null;
   const c = raw as Record<string, unknown>;
@@ -120,10 +125,10 @@ export function passkeyBrowserScript() {
   return `var b64=function(v){var a=new Uint8Array(v),s="";for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");};
 var bin=function(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a.buffer;};
 var ids=function(l){return(l||[]).map(function(c){return{type:c.type,id:bin(c.id),transports:c.transports};});};
-var passkey=async function(body){
+var passkey=async function(body,provided){
 if(!window.PublicKeyCredential||!navigator.credentials)throw new Error("This browser does not support passkeys.");
-var r=await fetch("/auth/passkey/options",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}),j=await r.json();
-if(!r.ok)throw new Error(j.error_description||"Passkeys are unavailable right now.");
+var j=provided;if(!j){var r=await fetch(body.account?"/account/key/options":"/auth/passkey/options",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});j=await r.json();
+if(!r.ok)throw new Error(j.error_description||"Passkeys are unavailable right now.");}
 var o=j.options,c,resp;o.challenge=bin(o.challenge);
 if(body.mode==="login"){o.allowCredentials=ids(o.allowCredentials);c=await navigator.credentials.get({publicKey:o});resp={authenticatorData:b64(c.response.authenticatorData),clientDataJSON:b64(c.response.clientDataJSON),signature:b64(c.response.signature)};if(c.response.userHandle)resp.userHandle=b64(c.response.userHandle);}
 else{o.user.id=bin(o.user.id);o.excludeCredentials=ids(o.excludeCredentials);c=await navigator.credentials.create({publicKey:o});resp={clientDataJSON:b64(c.response.clientDataJSON),attestationObject:b64(c.response.attestationObject),transports:c.response.getTransports?c.response.getTransports():[]};}

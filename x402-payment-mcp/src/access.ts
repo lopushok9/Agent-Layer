@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { Config } from "./config.js";
 
 export function restricted(config: Config) {
@@ -22,18 +22,24 @@ export async function redeem(pool: Pool, user: string, hash: string) {
       await c.query("COMMIT");
       return true;
     }
-    const invite = await c.query(`UPDATE invites SET uses=uses+1
-      WHERE code_hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()
-      AND uses<max_uses RETURNING id`, [hash]);
-    if (invite.rowCount) {
-      await c.query("INSERT INTO user_access(user_id,invite_id) VALUES ($1,$2)", [user, invite.rows[0].id]);
-    }
+    const claimed = await claimSeat(c,user,hash);
     await c.query("COMMIT");
-    return !!invite.rowCount;
+    return claimed;
   } catch (error) {
     await c.query("ROLLBACK");
     throw error;
   } finally {
     c.release();
   }
+}
+
+// Caller owns the transaction, including identity and credential creation.
+export async function claimSeat(c: PoolClient, user: string, hash: string) {
+    const invite = await c.query(`UPDATE invites SET uses=uses+1
+      WHERE code_hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()
+      AND uses<max_uses RETURNING id`, [hash]);
+    if (invite.rowCount) {
+      await c.query("INSERT INTO user_access(user_id,invite_id) VALUES ($1,$2)", [user, invite.rows[0].id]);
+    }
+    return !!invite.rowCount;
 }

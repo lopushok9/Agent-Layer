@@ -1,3 +1,4 @@
+import { accountKeys, keyScript, keyStatus } from "./account-keys.js";
 import type { Request, Response, Router } from "express";
 import type { Config } from "./config.js";
 import type { Store, LoginState } from "./store.js";
@@ -27,7 +28,7 @@ async function session(req: Request, store: Store) {
   const token = cookie(req,sessionName);
   if (!token) return null;
   const result = await store.pool.query<{user_id:string;label:string}>(`
-    SELECT s.user_id, coalesce(u.email,u.display_name,u.id::text) AS label
+    SELECT s.user_id, coalesce(u.email,u.display_name,'AgentLayer ' || left(u.id::text,8)) AS label
     FROM browser_sessions s JOIN users u ON u.id=s.user_id
     WHERE token_hash=$1 AND expires_at>now()`, [sha256(token)]);
   return result.rows[0] ?? null;
@@ -58,9 +59,12 @@ function login(res: Response, config: Config) {
     <p class="intro">${invite ? "Enter your invitation or leave the field blank if you already have access." : "Registration is closed. Existing members can sign in."}</p>
     <form method="post" action="/account/start">${invite ? codeInput : ""}
     <div class="actions">
-    ${config.GOOGLE_CLIENT_ID ? '<button class="action primary" name="provider" value="google">Continue with Google</button>' : ""}
+    ${invite ? '<button type="button" class="action primary" data-key="signup">Create account with a passkey</button>' : ""}
+    <button type="button" class="action" data-key="login">Sign in with a passkey</button>
+    ${keyStatus}
+    ${config.GOOGLE_CLIENT_ID ? '<button class="action" name="provider" value="google">Continue with Google</button>' : ""}
     ${config.GITHUB_CLIENT_ID ? '<button class="action" name="provider" value="github">Continue with GitHub</button>' : ""}
-    </div></form>`, `const code=document.getElementById("code");
+    </div></form>`, keyScript()+`const code=document.getElementById("code");
     if(code && location.hash){code.value=location.hash.slice(1);history.replaceState(null,"",location.pathname)}`);
 }
 
@@ -69,6 +73,14 @@ function restart(res: Response) {
 }
 
 export function browserAccess(router: Router, config: Config, store: Store, consent: Consent) {
+  async function establish(req:Request,res:Response,user:string) {
+    await signOut(req,res,store);
+    const token = randomToken();
+    await store.pool.query(`INSERT INTO browser_sessions(token_hash,user_id,expires_at)
+      VALUES ($1,$2,now()+interval '30 days')`,[sha256(token),user]);
+    res.cookie(sessionName,token,{...cookieOptions,maxAge:month});
+  }
+  const linkOptions=accountKeys(router,config,store,{session,hash:browserSessionHash,cookie,establish});
   async function resume(req: Request, res: Response, loginId: string | null, failed=false) {
     const current = await session(req,store);
     if (!current) return false;
@@ -83,42 +95,61 @@ export function browserAccess(router: Router, config: Config, store: Store, cons
         <input type="hidden" name="account" value="${html(user)}">
         ${codeInput}<button class="action primary">Activate access</button></form>` + logout);
     }
-    if (!loginId) return page(res,"You're in.",account+`
+    if (!loginId) {
+      const identities=(await store.pool.query<{provider:string}>("SELECT provider FROM oauth_identities WHERE user_id=$1",[user])).rows.map(x=>x.provider);
+      const count=identities.filter(p=>p==="passkey").length;
+      const backup=count ? `<details ${req.query.settings==="backup"?"open":""} style="margin-top:24px"><summary style="cursor:pointer">Backup sign-in methods (optional)</summary>
+        <p>Keep access if you lose this passkey. Each linked method can sign in to this wallet.</p>
+        <p>Passkeys: ${count} ${identities.includes("google")?" · Google linked":""} ${identities.includes("github")?" · GitHub linked":""}</p>
+        <button class="action" data-key="verify">Add another passkey</button>${keyStatus}
+        <form method="post" action="/account/link"><div class="actions">
+        ${config.GOOGLE_CLIENT_ID&&!identities.includes("google")?'<button class="action" name="provider" value="google">Link Google</button>':""}
+        ${config.GITHUB_CLIENT_ID&&!identities.includes("github")?'<button class="action" name="provider" value="github">Link GitHub</button>':""}
+        </div></form></details>` : "";
+      return page(res,"You're in.",account+`
       <p>Add this MCP server to your agent, then confirm access in this browser.</p>
       <code class="endpoint" id="url">${html(config.resource)}</code>
-      <button class="action primary" id="copy">Copy MCP URL</button>`+logout,
-      `document.querySelector("#copy").onclick=async function(){try{await navigator.clipboard.writeText(document.querySelector("#url").textContent);this.textContent="Copied"}catch{this.textContent="Select and copy the URL above"}}`);
+      <button class="action primary" id="copy">Copy MCP URL</button>`+backup+logout,
+      keyScript()+`document.querySelector("#copy").onclick=async function(){try{await navigator.clipboard.writeText(document.querySelector("#url").textContent);this.textContent="Copied"}catch{this.textContent="Select and copy the URL above"}}`);
+    }
     const state = await store.consumeLoginState(loginId);
     if (!state) return restart(res);
     await consent(res,state,user,label,browserSessionHash(req)!);
     return true;
   }
 
-  async function start(req: Request,res: Response, provider: Provider, loginId: string|null, code="") {
+  async function start(req: Request,res: Response, provider: Provider, loginId: string|null, code="", linkSession:string|null=null) {
     if (!await withinOAuthLimits(req,store,"browser_login",30,600,2000)) return res.sendStatus(429);
     const state = "browser_"+randomToken(), binding = randomToken();
-    await store.pool.query(`INSERT INTO browser_logins(state_hash,binding_hash,provider,invite_hash,login_id)
-      VALUES ($1,$2,$3,$4,$5)`, [sha256(state),sha256(binding),provider,code ? sha256(code) : null,loginId]);
+    await store.pool.query(`INSERT INTO browser_logins(state_hash,binding_hash,provider,invite_hash,login_id,link_session)
+      VALUES ($1,$2,$3,$4,$5,$6)`, [sha256(state),sha256(binding),provider,code ? sha256(code) : null,loginId,linkSession]);
     res.cookie(bindingName,binding,{...cookieOptions,maxAge:600000});
     return res.set("Cache-Control","no-store").redirect(303,providerAuthorizationUrl(provider,state,config));
   }
 
-  async function callback(req: Request,res: Response,provider: Provider,identity:()=>Promise<string>) {
+  async function callback(req: Request,res: Response,provider: Provider,profile:()=>Promise<{subject:string;name:string|null;email:string|null}>) {
     const binding = cookie(req,bindingName);
     if (!binding) return restart(res);
     const flow = (await store.pool.query(`DELETE FROM browser_logins
       WHERE state_hash=$1 AND binding_hash=$2 AND provider=$3 AND expires_at>now()
-      RETURNING invite_hash,login_id`,[sha256(String(req.query.state)),sha256(binding),provider])).rows[0];
+      RETURNING invite_hash,login_id,link_session`,[sha256(String(req.query.state)),sha256(binding),provider])).rows[0];
     if (!flow || req.query.error || !req.query.code) return restart(res);
     res.clearCookie(bindingName,cookieOptions);
-    const user = await identity();
+    const p = await profile();
+    if (flow.link_session) {
+      const current = await session(req,store);
+      if (!current || browserSessionHash(req)!==flow.link_session || !await allowed(config,store,current.user_id)) return restart(res);
+      const opts=await linkOptions(req,res,current.user_id,{provider,subject:p.subject});
+      return page(res,"Confirm backup sign-in",`
+        <p>Allow ${provider==="google"?"Google":"GitHub"} account <strong>${html(p.email || p.name || p.subject)}</strong> (ID ${html(p.subject)})
+        to sign in to wallet account ${html(current.label)}. Confirm with your existing passkey.</p>
+        <button class="action primary" data-key="link">Confirm with passkey</button>${keyStatus}
+        <a href="/account">Cancel</a>`,keyScript(opts));
+    }
+    const user = await store.upsertIdentity(provider,p.subject,p.name,p.email);
     const attempted = config.ACCESS_MODE==="invite_only" && !!flow.invite_hash;
     const failed = attempted && !await redeem(store.pool,user,flow.invite_hash);
-    await signOut(req,res,store);
-    const token = randomToken();
-    await store.pool.query(`INSERT INTO browser_sessions(token_hash,user_id,expires_at)
-      VALUES ($1,$2,now()+interval '30 days')`,[sha256(token),user]);
-    res.cookie(sessionName,token,{...cookieOptions,maxAge:month});
+    await establish(req,res,user);
     // Read the new session on a fresh GET, keeping provider codes out of the page URL.
     const params = new URLSearchParams();
     if (flow.login_id) params.set("login",flow.login_id);
@@ -142,9 +173,15 @@ export function browserAccess(router: Router, config: Config, store: Store, cons
     }
     const code = typeof req.body?.code==="string" ? req.body.code.trim() : "";
     if (code && !codePattern.test(code)) return res.sendStatus(400);
-    if (req.params.action==="start") {
+    if (req.params.action==="start" || req.params.action==="link") {
       const provider = req.body?.provider;
       if (!(provider==="google" && config.GOOGLE_CLIENT_ID || provider==="github" && config.GITHUB_CLIENT_ID)) return res.sendStatus(400);
+      if (req.params.action==="link") {
+        const current = await session(req,store);
+        if (!current || !await allowed(config,store,current.user_id) || !(await store.passkeyIds(current.user_id)).length)
+          return res.sendStatus(403);
+        return start(req,res,provider,null,"",browserSessionHash(req));
+      }
       return start(req,res,provider,null,code);
     }
     if (req.params.action!=="redeem" || config.ACCESS_MODE!=="invite_only") return res.sendStatus(403);

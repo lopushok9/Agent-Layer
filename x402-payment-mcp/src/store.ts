@@ -1,3 +1,4 @@
+import { claimSeat } from "./access.js";
 import { readFile } from "node:fs/promises";
 import { Pool, type PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
@@ -46,7 +47,7 @@ export class Store {
     await this.cleanupOAuthArtifacts();this.oauthCleanupTimer=setInterval(()=>{void this.cleanupOAuthArtifacts().catch(error=>console.error("OAuth cleanup failed",error));},15*60*1000);this.oauthCleanupTimer.unref();
   }
   async cleanupOAuthArtifacts(){
-    await this.pool.query(`UPDATE payment_previews SET request_headers=NULL WHERE request_headers IS NOT NULL AND expires_at<=now(); DELETE FROM browser_sessions WHERE expires_at<=now(); DELETE FROM browser_logins WHERE expires_at<=now(); DELETE FROM oauth_login_states WHERE expires_at<=now(); DELETE FROM passkey_challenges WHERE expires_at<=now(); DELETE FROM usage_events WHERE at<=now()-interval '400 days'; DELETE FROM oauth_pending_consents WHERE expires_at<=now(); DELETE FROM oauth_codes WHERE expires_at<=now(); DELETE FROM refresh_tokens WHERE expires_at<=now() OR (revoked_at IS NOT NULL AND revoked_at<=now()-interval '1 day'); DELETE FROM oauth_rate_limits WHERE window_start<=now()-interval '1 day'; DELETE FROM token_login_states WHERE expires_at<=now(); DELETE FROM token_manager_sessions WHERE expires_at<=now(); DELETE FROM link_connect_attempts WHERE expires_at<=now(); DELETE FROM personal_access_tokens WHERE expires_at<=now()-interval '30 days' OR revoked_at<=now()-interval '30 days'; DELETE FROM oauth_clients c WHERE COALESCE(c.last_used_at,c.created_at)<=now()-interval '90 days' AND NOT EXISTS(SELECT 1 FROM oauth_login_states s WHERE s.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM oauth_pending_consents p WHERE p.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM oauth_codes o WHERE o.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM refresh_tokens r WHERE r.client_id=c.client_id);`);
+    await this.pool.query(`UPDATE payment_previews SET request_headers=NULL WHERE request_headers IS NOT NULL AND expires_at<=now(); DELETE FROM account_key_flows WHERE expires_at<=now(); DELETE FROM browser_sessions WHERE expires_at<=now(); DELETE FROM browser_logins WHERE expires_at<=now(); DELETE FROM oauth_login_states WHERE expires_at<=now(); DELETE FROM passkey_challenges WHERE expires_at<=now(); DELETE FROM usage_events WHERE at<=now()-interval '400 days'; DELETE FROM oauth_pending_consents WHERE expires_at<=now(); DELETE FROM oauth_codes WHERE expires_at<=now(); DELETE FROM refresh_tokens WHERE expires_at<=now() OR (revoked_at IS NOT NULL AND revoked_at<=now()-interval '1 day'); DELETE FROM oauth_rate_limits WHERE window_start<=now()-interval '1 day'; DELETE FROM token_login_states WHERE expires_at<=now(); DELETE FROM token_manager_sessions WHERE expires_at<=now(); DELETE FROM link_connect_attempts WHERE expires_at<=now(); DELETE FROM personal_access_tokens WHERE expires_at<=now()-interval '30 days' OR revoked_at<=now()-interval '30 days'; DELETE FROM oauth_clients c WHERE COALESCE(c.last_used_at,c.created_at)<=now()-interval '90 days' AND NOT EXISTS(SELECT 1 FROM oauth_login_states s WHERE s.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM oauth_pending_consents p WHERE p.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM oauth_codes o WHERE o.client_id=c.client_id) AND NOT EXISTS(SELECT 1 FROM refresh_tokens r WHERE r.client_id=c.client_id);`);
   }
   async createLoginState(data: Omit<LoginState, "id">): Promise<string> {
     const id = randomUUID();
@@ -100,13 +101,15 @@ export class Store {
   }
   // A new passkey creates its user, or joins an existing one (userId given);
   // either way it is also recorded as a 'passkey' identity of that user.
-  async savePasskey(p: NewPasskey, userId?: string): Promise<string> {
+  async savePasskey(p: NewPasskey, userId?: string, inviteHash?: string): Promise<string> {
     const c = await this.pool.connect();
     try { await c.query("BEGIN");
       const owner = userId ?? randomUUID();
       if (!userId) {
         await c.query(`INSERT INTO users(id,display_name,email) VALUES ($1,NULL,NULL)`, [owner]);
-        if (this.publicEnrollment) await c.query("INSERT INTO user_access(user_id) VALUES ($1)", [owner]);
+        if (inviteHash) {
+          if (!await claimSeat(c,owner,inviteHash)) throw new InvitationUnavailable();
+        } else if (this.publicEnrollment) await c.query("INSERT INTO user_access(user_id) VALUES ($1)", [owner]);
       }
       await c.query(`INSERT INTO oauth_identities(provider,provider_subject,user_id) VALUES ('passkey',$1,$2)`, [p.id, owner]);
       await c.query(`INSERT INTO passkey_credentials(credential_id,user_id,public_key,counter,transports,device_type,backed_up) VALUES($1,$2,$3,$4,$5,$6,$7)`, [p.id, owner, Buffer.from(p.publicKey), p.counter, p.transports, p.deviceType, p.backedUp]);
@@ -243,7 +246,7 @@ export function previewUnavailableMessage(row:{used?:boolean;expired?:boolean}|u
 }
 
 // Applied in order on every start; each file must stay idempotent.
-export const MIGRATIONS = ["001_initial.sql", "002_personal_tokens.sql", "003_arc_transfers.sql", "004_request_headers.sql", "005_preview_challenge.sql", "006_link_wallet.sql", "007_smart_wallets.sql", "008_managed_swaps.sql", "009_user_operation_proof.sql", "010_nonce_cancellation.sql", "011_wallet_replacements.sql", "012_wallet_signatures.sql", "013_dapp_connections.sql", "014_passkeys.sql", "015_usage_events.sql", "016_invites.sql", "017_consent_session.sql"] as const;
+export const MIGRATIONS = ["001_initial.sql", "002_personal_tokens.sql", "003_arc_transfers.sql", "004_request_headers.sql", "005_preview_challenge.sql", "006_link_wallet.sql", "007_smart_wallets.sql", "008_managed_swaps.sql", "009_user_operation_proof.sql", "010_nonce_cancellation.sql", "011_wallet_replacements.sql", "012_wallet_signatures.sql", "013_dapp_connections.sql", "014_passkeys.sql", "015_usage_events.sql", "016_invites.sql", "017_consent_session.sql", "018_invite_passkeys.sql"] as const;
 const migrationFile=(name:string)=>readFile(new URL(`../migrations/${name}`,import.meta.url),"utf8");
 // Concurrent starts (several replicas, migrate:prod beside the app, parallel
 // test files) race IF NOT EXISTS DDL on catalog indexes such as
@@ -271,3 +274,5 @@ function mapClient(x:any):OAuthClient{return{clientId:x.client_id,clientName:x.c
 function mapPersonalToken(x:any):PersonalToken{return{id:x.id,label:x.label,hint:x.hint,createdAt:new Date(x.created_at),expiresAt:new Date(x.expires_at),lastUsedAt:x.last_used_at?new Date(x.last_used_at):null};}
 function randomTokenCompat(){return randomUUID()+randomUUID().replaceAll("-","");}
 export function databaseTls(databaseUrl:string){const url=new URL(databaseUrl);if(url.searchParams.get("sslmode")==="disable"||url.hostname==="localhost"||url.hostname==="127.0.0.1"||url.hostname.endsWith(".railway.internal"))return undefined;return{rejectUnauthorized:false};}
+
+export class InvitationUnavailable extends Error {}
