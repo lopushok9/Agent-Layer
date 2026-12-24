@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const Env = z.object({
+  ACCESS_MODE: z.enum(["public","invite_only","closed"]).default("public"),
   PUBLIC_BASE_URL: z.string().url().transform((v) => v.replace(/\/$/, "")),
   // Passkeys are bound to this domain. Defaults to the PUBLIC_BASE_URL host; a
   // parent domain (agent-layer.tech for pay.agent-layer.tech) keeps them valid

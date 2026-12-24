@@ -14,7 +14,8 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "keys": "tsx scripts/generate-signing-key.ts",
     "migrate": "tsx scripts/migrate.ts",
-    "migrate:prod": "node dist/scripts/migrate.js"
+    "migrate:prod": "node dist/scripts/migrate.js",
+    "invites": "tsx scripts/invites.ts"
   },
   "dependencies": {
     "@coinbase/cdp-sdk": "1.55.0",
