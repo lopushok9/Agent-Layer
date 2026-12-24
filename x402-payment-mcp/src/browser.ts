@@ -53,7 +53,7 @@ button{cursor:pointer}main{min-width:0;overflow-wrap:anywhere}.actions button{wi
 .setup button{font:inherit;font-size:13px;font-weight:500;color:#262626;background:white;border:1px solid #ddd;border-radius:8px;padding:7px 14px}
 .setup button:hover{background:#f5f5f4}
 .setup code:not([hidden]){display:block;font:13px/1.5 monospace;overflow-wrap:anywhere;user-select:all}
-</style></head><body><main>${brand()}<div class="eyebrow">Private beta</div><h1>${html(title)}</h1>
+</style></head><body><main>${brand()}<h1>${html(title)}</h1>
 ${body}</main><script nonce="${nonce}">${script}</script></body></html>`);
 }
 
