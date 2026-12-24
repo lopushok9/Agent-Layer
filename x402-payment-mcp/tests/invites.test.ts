@@ -99,7 +99,12 @@ test("Postgres: browser-bound invitation, MCP consent, manual redemption and log
   assert.equal(signed.status,303);
   assert.equal((await call(callback,binding)).status,400);
   const session = cookie(signed,"__Host-wallet-session");
-  assert.match(await (await call(location(signed),session)).text(),/Copy MCP URL/);
+  const home=await (await call(location(signed),session)).text();
+  assert.match(home,/Copy MCP URL/);
+  assert.match(home,/<details class="setup"><summary>Connect from the terminal/);
+  assert.ok(home.includes(`codex mcp add x402-agent-layer-tech --url ${issuer}/mcp</code>`));
+  assert.ok(home.includes(`claude mcp add --transport http agentlayer-x402 ${issuer}/mcp</code>`));
+  assert.ok(!home.includes(code));
   const redirect = "https://client.example/callback";
   const client = await db.registerClient("Agent",[redirect]);
   const authorize = "/oauth/authorize?"+new URLSearchParams({client_id:client.clientId,redirect_uri:redirect,

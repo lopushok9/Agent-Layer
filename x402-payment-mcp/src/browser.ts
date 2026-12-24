@@ -47,6 +47,13 @@ function page(res: Response, title: string, body: string, script = "") {
 <title>${html(title)} · AgentLayer</title><style>${pageStyles()}
 input,code.endpoint{font:14px monospace;display:block;padding:14px;border:1px solid #ddd;border-radius:12px;width:100%;margin:12px 0;overflow-wrap:anywhere}
 button{cursor:pointer}main{min-width:0;overflow-wrap:anywhere}.actions button{width:100%}
+.setup{margin-top:22px;border-top:1px solid #e5e5e5;padding-top:16px}
+.setup summary{cursor:pointer;font-size:14px;font-weight:500}
+.setup section{margin-top:16px}
+.setup h2{display:flex;align-items:center;justify-content:space-between;font-size:14px;margin:0}
+.setup button{font:inherit;font-weight:400;color:#404040;background:none;border:0;text-decoration:underline;text-underline-offset:3px;padding:8px}
+.setup code{display:block;background:#efefed;border-radius:10px;padding:12px;font:13px/1.55 monospace;overflow-wrap:anywhere;user-select:all}
+.setup p{font-size:13px;color:#525252;margin:8px 0}
 </style></head><body><main>${brand()}<div class="eyebrow">Private beta</div><h1>${html(title)}</h1>
 ${body}</main><script nonce="${nonce}">${script}</script></body></html>`);
 }
@@ -67,6 +74,44 @@ function login(res: Response, config: Config) {
     </div></form>`, keyScript()+`const code=document.getElementById("code");
     if(code && location.hash){code.value=location.hash.slice(1);history.replaceState(null,"",location.pathname)}`);
 }
+
+function cliSetup(resource:string) {
+  // Keep the copied command on one line even when it wraps on mobile.
+  const url = /^[a-zA-Z0-9:/._-]+$/.test(resource) ? resource : "'"+resource.replaceAll("'","'\\''")+"'";
+  const clients = [
+    ["codex","Codex CLI",`codex mcp add x402-agent-layer-tech --url ${url}`,
+      "Follow the browser prompt. If it doesn’t open, run codex mcp login x402-agent-layer-tech."],
+    ["claude","Claude Code CLI",`claude mcp add --transport http agentlayer-x402 ${url}`,
+      "Run this in your project. Open Claude Code there, type /mcp and select agentlayer-x402 to authenticate."]
+  ] as const;
+  return `<details class="setup"><summary>Connect from the terminal</summary>
+    ${clients.map(([id,title,command,hint])=>`<section>
+      <h2>${title}<button type="button" data-copy="${id}" aria-label="Copy ${title} command">Copy</button></h2>
+      <code id="${id}">${html(command)}</code><p>${hint}</p>
+    </section>`).join("")}</details>`;
+}
+
+const copyScript = `
+document.querySelectorAll("[data-copy]").forEach(function(button){
+  const original=button.textContent;
+  let timer;
+  button.onclick=async function(){
+    const target=document.getElementById(button.dataset.copy);
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(target.textContent);
+      button.textContent="Copied";
+    } catch {
+      const range=document.createRange();
+      range.selectNodeContents(target);
+      const selection=window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent="Copy manually";
+    }
+    timer=setTimeout(function(){button.textContent=original},2400);
+  };
+});`;
 
 function restart(res: Response) {
   return page(res.status(400),"Sign-in expired",'<p>Restart the connection from your agent or <a href="/">sign in again</a>.</p>');
@@ -109,8 +154,8 @@ export function browserAccess(router: Router, config: Config, store: Store, cons
       return page(res,"You're in.",account+`
       <p>Add this MCP server to your agent, then confirm access in this browser.</p>
       <code class="endpoint" id="url">${html(config.resource)}</code>
-      <button class="action primary" id="copy">Copy MCP URL</button>`+backup+logout,
-      keyScript()+`document.querySelector("#copy").onclick=async function(){try{await navigator.clipboard.writeText(document.querySelector("#url").textContent);this.textContent="Copied"}catch{this.textContent="Select and copy the URL above"}}`);
+      <button class="action primary" id="copy" data-copy="url">Copy MCP URL</button>`+
+      cliSetup(config.resource)+backup+logout,keyScript()+copyScript);
     }
     const state = await store.consumeLoginState(loginId);
     if (!state) return restart(res);
